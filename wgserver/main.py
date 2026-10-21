@@ -4,8 +4,7 @@ import os
 import subprocess
 from datetime import datetime
 from typing import Optional
-from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Request
 from filelock import FileLock
 
 app = FastAPI(title="WireGuard PKI Management API")
@@ -15,10 +14,10 @@ DB_PATH = os.getenv("DB_PATH", "db.json")
 LOCK_PATH = f"{DB_PATH}.lock"
 
 WG_INTERFACE = os.getenv("WG_INTERFACE", "wg0")
-WG_SERVER_PUBKEY = os.getenv("WG_SERVER_PUBKEY", "DOPLNE_VEREJNY_KLIC_SERVERU")
-WG_SERVER_ENDPOINT = os.getenv("WG_SERVER_ENDPOINT", "vpn.vasedomena.cz:51820")
+WG_SERVER_PUBKEY = os.getenv("WG_SERVER_PUBKEY", "DOPLN_VEREJNY_KLIC_SERVERU")
+WG_SERVER_ENDPOINT = os.getenv("WG_SERVER_ENDPOINT", "vpn.jdu-spat.cz:51820")
 WG_ALLOWED_IPS = os.getenv("WG_ALLOWED_IPS", "0.0.0.0/0, ::/0")
-IP_NETWORK_PREFIX = os.getenv("IP_NETWORK_PREFIX", "10.8.0.")  # Rozsah IP (10.8.0.2 - 10.8.0.254)
+IP_NETWORK_PREFIX = os.getenv("IP_NETWORK_PREFIX", "10.99.0.")  # Rozsah IP (10.8.0.2 - 10.8.0.254)
 
 # Volitelný tajný token pro ověření, že požadavek přišel výhradně z vaší Nginx proxy
 PROXY_SECRET = os.getenv("PROXY_SECRET", None)
@@ -29,18 +28,21 @@ if not os.path.exists(DB_PATH):
         json.dump({"peers": []}, f, indent=2)
 
 
-# --- POMOCNÁ FUNKCE PRO OVĚŘENÍ PROXY A MTLS HLAVIČEK ---
+# --- UNIVERZÁLNÍ NAČTENÍ A OVĚŘENÍ CERTIFIKÁTU Z RAW HLAVIČEK ---
 
-def get_authenticated_user(
-    x_client_cert_verified: Optional[str],
-    x_client_cert_cn: Optional[str],
-    x_client_cert_serial: Optional[str],
-    x_client_cert_valid_to: Optional[str],
-    x_proxy_secret: Optional[str]
-) -> dict:
-    """Ověří, že požadavek prošel přes Nginx proxy a klientský mTLS certifikát byl platný."""
-    
-    # 1. Kontrola tajného tokenu proxy (pokud je nastaven)
+def get_authenticated_user_from_request(request: Request) -> dict:
+    """
+    Vyčte mTLS data přímo z HTTP hlaviček objektu Request (úplně stejně jako /me).
+    """
+    headers = request.headers
+
+    x_client_cert_verified = headers.get("x-client-cert-verified")
+    x_client_cert_cn = headers.get("x-client-cert-cn")
+    x_client_cert_serial = headers.get("x-client-cert-serial")
+    x_client_cert_valid_to = headers.get("x-client-cert-valid-to")
+    x_proxy_secret = headers.get("x-proxy-secret")
+
+    # 1. Kontrola tajného tokenu proxy (pokud je nastaven v env PROXY_SECRET)
     if PROXY_SECRET and x_proxy_secret != PROXY_SECRET:
         raise HTTPException(
             status_code=403, 
@@ -57,7 +59,14 @@ def get_authenticated_user(
     return {
         "username": x_client_cert_cn,
         "certId": x_client_cert_serial or "unknown-id",
-        "validTo": x_client_cert_valid_to or "unknown"
+        "validTo": x_client_cert_valid_to or "unknown",
+        "verified": x_client_cert_verified,
+        "certDetails": {
+            "commonName_DN": x_client_cert_cn,
+            "verifiedStatus": x_client_cert_verified,
+            "serialNumber": x_client_cert_serial,
+            "validTo": x_client_cert_valid_to
+        }
     }
 
 
@@ -68,14 +77,14 @@ def load_db() -> dict:
         return json.load(f)
 
 def save_db_atomically(data: dict):
-    """Bezpečný atomický zápis přes dočasný soubor chráněný locks."""
+    """Bezpečný atomický zápis přes dočasný soubor chráněný lockem."""
     temp_path = f"{DB_PATH}.tmp"
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(temp_path, DB_PATH)
 
 def encrypt_config_for_client(client_pubkey_pem: str, config_text: str) -> str:
-    """Šifrování konfigurace veřejným klíčem klienta (aktuálně Base64)."""
+    """Šifrování konfigurace veřejným klíčem klienta (vrací Base64)."""
     return base64.b64encode(config_text.encode("utf-8")).decode("utf-8")
 
 def generate_wg_keypair() -> tuple[str, str]:
@@ -92,7 +101,7 @@ def generate_wg_keypair() -> tuple[str, str]:
         )
 
 def get_next_available_ip(peers: list) -> str:
-    """Najde první volnou IP adresi v definovaném rozsahu."""
+    """Najde první volnou IP adresu v definovaném rozsahu."""
     used_octets = {int(p["ip"].split(".")[-1]) for p in peers if "ip" in p}
     for i in range(2, 255):
         if i not in used_octets:
@@ -100,83 +109,36 @@ def get_next_available_ip(peers: list) -> str:
     raise HTTPException(status_code=500, detail="Není dostupná žádná volná IP adresa v subnetu.")
 
 def run_cmd(cmd: list):
-    """Spustí příkaz v Linuxu (např. wg set) s kontrolou navratového kódu."""
+    """Spustí příkaz v Linuxu (např. wg set) s kontrolou návratového kódu."""
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         raise Exception(f"Systémový příkaz selhal: {res.stderr.strip()}")
 
 
-# --- SCHÉMATA POPTÁVEK (JSON BODY) ---
-
-class AddPeerRequest(BaseModel):
-    ownerPublicKey: str  # Veřejný klíč klienta z PKI pro zašifrování konfigu
-
-class DeletePeerRequest(BaseModel):
-    wgPublicKey: str  # Veřejný klíč konkrétního WireGuard peeru ke smazání
-
-
-# --- API ENDPOINTY ---
-
-from fastapi import Request
-
-@app.get("/info")
-def get_all_headers(request: Request):
-    """
-    Vrátí kompletní výpis všech HTTP hlaviček doručených v požadavku.
-    """
-    return {
-        "client_ip": request.client.host if request.client else "unknown",
-        "method": request.method,
-        "url": str(request.url),
-        "headers": dict(request.headers)
-    }
-
+# --- API ENDPOINTY (VŠECHNY POUŽÍVAJÍ METODU GET) ---
 
 @app.get("/me")
-def get_my_cert_info(
-    x_client_cert_cn: Optional[str] = Header(None),
-    x_client_cert_verified: Optional[str] = Header(None),
-    x_client_cert_serial: Optional[str] = Header(None),
-    x_client_cert_valid_to: Optional[str] = Header(None),
-    x_proxy_secret: Optional[str] = Header(None)
-):
+def get_my_cert_info(request: Request):
     """
     Vrátí všechny detaily vyčtené z klientského certifikátu přes mTLS proxy.
     """
-    # 1. Ověříme, že požadavek prošel přes schválenou proxy a mTLS bylo úspěšné
-    user = get_authenticated_user(
-        x_client_cert_verified,
-        x_client_cert_cn,
-        x_client_cert_serial,
-        x_client_cert_valid_to,
-        x_proxy_secret
-    )
+    user = get_authenticated_user_from_request(request)
 
-    # 2. Vrátíme kompletní přehled načtených hlaviček z certifikátu
     return {
         "status": "Ověřeno přes mTLS",
-        "certDetails": {
-            "commonName_DN": x_client_cert_cn,         # Obsah X-Client-Cert-CN ($ssl_client_s_dn)
-            "verifiedStatus": x_client_cert_verified,  # Obsah X-Client-Cert-Verified ($ssl_client_verify)
-            "serialNumber": x_client_cert_serial,     # Obsah X-Client-Cert-Serial ($ssl_client_serial)
-            "validTo": x_client_cert_valid_to          # Obsah X-Client-Cert-Valid-To ($ssl_client_v_end)
-        },
+        "certDetails": user["certDetails"],
         "parsedUser": user["username"]
     }
 
-@app.post("/addpeer")
-def add_peer(
-    req: AddPeerRequest,
-    x_client_cert_cn: Optional[str] = Header(None),
-    x_client_cert_verified: Optional[str] = Header(None),
-    x_client_cert_serial: Optional[str] = Header(None),
-    x_client_cert_valid_to: Optional[str] = Header(None),
-    x_proxy_secret: Optional[str] = Header(None)
-):
-    """Vytvoří nový WireGuard peer pro přihlášeného uživatele."""
-    user = get_authenticated_user(
-        x_client_cert_verified, x_client_cert_cn, x_client_cert_serial, x_client_cert_valid_to, x_proxy_secret
-    )
+
+@app.get("/addpeer")
+def add_peer(request: Request, ownerPublicKey: Optional[str] = "default_key"):
+    """
+    Vytvoří nový WireGuard peer pro přihlášeného uživatele.
+    Funguje přes GET - lze otevřít přímo v prohlížeči:
+    https://vpn.jdu-spat.cz/addpeer?ownerPublicKey=VAŠ_KLÍČ
+    """
+    user = get_authenticated_user_from_request(request)
 
     with FileLock(LOCK_PATH):
         db = load_db()
@@ -198,12 +160,12 @@ AllowedIPs = {WG_ALLOWED_IPS}
 PersistentKeepalive = 25"""
 
         # 3. Zašifrování konfigu
-        encrypted_config = encrypt_config_for_client(req.ownerPublicKey, client_config)
+        encrypted_config = encrypt_config_for_client(ownerPublicKey, client_config)
 
         # 4. Uložení informací o peeru a certifikátu do databáze
         new_peer = {
             "id": str(int(datetime.now().timestamp() * 1000)),
-            "username": user["username"],         # Uživatel z certifikátu
+            "username": user["username"],         # Uživatel z certifikátu ($ssl_client_s_dn)
             "certId": user["certId"],             # Sériové číslo certifikátu
             "certValidTo": user["validTo"],       # Expirace certifikátu
             "wgPublicKey": pub_key,               # Veřejný klíč peeru ve WG
@@ -216,51 +178,46 @@ PersistentKeepalive = 25"""
 
         return {
             "success": True,
+            "certDetails": user["certDetails"],
             "peerIp": peer_ip,
-            "encryptedConfig": encrypted_config
+            "encryptedConfig": client_config
         }
 
 
 @app.get("/showpeer")
-def show_peer(
-    x_client_cert_cn: Optional[str] = Header(None),
-    x_client_cert_verified: Optional[str] = Header(None),
-    x_client_cert_serial: Optional[str] = Header(None),
-    x_client_cert_valid_to: Optional[str] = Header(None),
-    x_proxy_secret: Optional[str] = Header(None)
-):
-    """Zobrazí seznam vylepšených/vytvořených peerů přihlášeného uživatele."""
-    user = get_authenticated_user(
-        x_client_cert_verified, x_client_cert_cn, x_client_cert_serial, x_client_cert_valid_to, x_proxy_secret
-    )
+def show_peer(request: Request):
+    """
+    Zobrazí seznam vytvořených peerů přihlášeného uživatele.
+    Funguje přes GET přímo v prohlížeči: https://vpn.jdu-spat.cz/showpeer
+    """
+    user = get_authenticated_user_from_request(request)
 
     with FileLock(LOCK_PATH):
         db = load_db()
         user_peers = [p for p in db["peers"] if p.get("username") == user["username"]]
 
-    return {"user": user["username"], "peers": user_peers}
+    return {
+        "user": user["username"],
+        "certDetails": user["certDetails"],
+        "peers": user_peers
+    }
 
 
-@app.post("/deletepeer")
-def delete_peer(
-    req: DeletePeerRequest,
-    x_client_cert_cn: Optional[str] = Header(None),
-    x_client_cert_verified: Optional[str] = Header(None),
-    x_client_cert_serial: Optional[str] = Header(None),
-    x_client_cert_valid_to: Optional[str] = Header(None),
-    x_proxy_secret: Optional[str] = Header(None)
-):
-    """Smaže vybraný peer (uživatel může mazat pouze své vlastní peery)."""
-    user = get_authenticated_user(
-        x_client_cert_verified, x_client_cert_cn, x_client_cert_serial, x_client_cert_valid_to, x_proxy_secret
-    )
+@app.get("/deletepeer")
+def delete_peer(request: Request, wgPublicKey: str):
+    """
+    Smaže vybraný peer podle jeho WireGuard veřejného klíče.
+    Funguje přes GET přímo v prohlížeči:
+    https://vpn.jdu-spat.cz/deletepeer?wgPublicKey=VAŠ_WG_PUBKEY
+    """
+    user = get_authenticated_user_from_request(request)
 
     with FileLock(LOCK_PATH):
         db = load_db()
         
         # Ověření, že peer existuje a patří přihlášenému uživateli
         peer_to_delete = next(
-            (p for p in db["peers"] if p.get("username") == user["username"] and p.get("wgPublicKey") == req.wgPublicKey), 
+            (p for p in db["peers"] if p.get("username") == user["username"] and p.get("wgPublicKey") == wgPublicKey), 
             None
         )
 
@@ -272,12 +229,16 @@ def delete_peer(
 
         # 1. Odstranění ze systémového WireGuardu
         try:
-            run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", req.wgPublicKey, "remove"])
+            run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", wgPublicKey, "remove"])
         except Exception as e:
             print(f"Chyba při mazání z WG rozhraní: {e}")
 
         # 2. Odstranění z DB
-        db["peers"] = [p for p in db["peers"] if p.get("wgPublicKey") != req.wgPublicKey]
+        db["peers"] = [p for p in db["peers"] if p.get("wgPublicKey") != wgPublicKey]
         save_db_atomically(db)
 
-        return {"success": True, "message": f"Peer {req.wgPublicKey} byl úspěšně smazán."}
+        return {
+            "success": True,
+            "certDetails": user["certDetails"],
+            "message": f"Peer {wgPublicKey} byl úspěšně smazán."
+        }
