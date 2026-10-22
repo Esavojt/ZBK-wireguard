@@ -5,9 +5,11 @@ import subprocess
 from datetime import datetime
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from filelock import FileLock
+from contextlib import asynccontextmanager
 
-app = FastAPI(title="WireGuard PKI Management API")
+app = FastAPI(title="WireGuard PKI Management API & Web")
 
 # --- KONFIGURACE Z PROMĚNNÝCH PROSTŘEDÍ ---
 DB_PATH = os.getenv("DB_PATH", "db.json")
@@ -17,23 +19,18 @@ WG_INTERFACE = os.getenv("WG_INTERFACE", "wg0")
 WG_SERVER_PUBKEY = os.getenv("WG_SERVER_PUBKEY", "DOPLN_VEREJNY_KLIC_SERVERU")
 WG_SERVER_ENDPOINT = os.getenv("WG_SERVER_ENDPOINT", "vpn.jdu-spat.cz:51820")
 WG_ALLOWED_IPS = os.getenv("WG_ALLOWED_IPS", "0.0.0.0/0, ::/0")
-IP_NETWORK_PREFIX = os.getenv("IP_NETWORK_PREFIX", "10.99.0.")  # Rozsah IP (10.8.0.2 - 10.8.0.254)
+IP_NETWORK_PREFIX = os.getenv("IP_NETWORK_PREFIX", "10.99.0.")
 
-# Volitelný tajný token pro ověření, že požadavek přišel výhradně z vaší Nginx proxy
 PROXY_SECRET = os.getenv("PROXY_SECRET", None)
 
-# Inicializace JSON databáze, pokud neexistuje
 if not os.path.exists(DB_PATH):
     with open(DB_PATH, "w", encoding="utf-8") as f:
         json.dump({"peers": []}, f, indent=2)
 
 
-# --- UNIVERZÁLNÍ NAČTENÍ A OVĚŘENÍ CERTIFIKÁTU Z RAW HLAVIČEK ---
+# --- POMOCNÉ FUNKCE ---
 
 def get_authenticated_user_from_request(request: Request) -> dict:
-    """
-    Vyčte mTLS data přímo z HTTP hlaviček objektu Request (úplně stejně jako /me).
-    """
     headers = request.headers
 
     x_client_cert_verified = headers.get("x-client-cert-verified")
@@ -42,22 +39,32 @@ def get_authenticated_user_from_request(request: Request) -> dict:
     x_client_cert_valid_to = headers.get("x-client-cert-valid-to")
     x_proxy_secret = headers.get("x-proxy-secret")
 
-    # 1. Kontrola tajného tokenu proxy (pokud je nastaven v env PROXY_SECRET)
     if PROXY_SECRET and x_proxy_secret != PROXY_SECRET:
         raise HTTPException(
             status_code=403, 
             detail="Neautorizovaný přístup: Požadavek neprošel skrze schválenou reverzní proxy."
         )
 
-    # 2. Kontrola stavu mTLS z Nginx hlavičky
     if x_client_cert_verified != "SUCCESS" or not x_client_cert_cn:
         raise HTTPException(
             status_code=401, 
             detail="Neplatný nebo chybějící klientský mTLS certifikát."
         )
 
+    # Pokus o vytažení emailu z DN certifikátu (např. emailAddress=jan@spat.cz nebo CN=jan@spat.cz)
+    email = "Neznámý email"
+    if "emailAddress=" in x_client_cert_cn:
+        for part in x_client_cert_cn.split(","):
+            if "emailAddress=" in part:
+                email = part.split("=")[1].strip()
+    elif "@" in x_client_cert_cn:
+        for part in x_client_cert_cn.split(","):
+            if "@" in part:
+                email = part.split("=")[-1].strip()
+
     return {
         "username": x_client_cert_cn,
+        "email": email,
         "certId": x_client_cert_serial or "unknown-id",
         "validTo": x_client_cert_valid_to or "unknown",
         "verified": x_client_cert_verified,
@@ -69,26 +76,20 @@ def get_authenticated_user_from_request(request: Request) -> dict:
         }
     }
 
-
-# --- POMOCNÉ FUNKCE PRO SYSTÉM A DATABÁZI ---
-
 def load_db() -> dict:
     with open(DB_PATH, "r", encoding="utf-8") as f:
         return json.load(f)
 
 def save_db_atomically(data: dict):
-    """Bezpečný atomický zápis přes dočasný soubor chráněný lockem."""
     temp_path = f"{DB_PATH}.tmp"
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
     os.replace(temp_path, DB_PATH)
 
 def encrypt_config_for_client(client_pubkey_pem: str, config_text: str) -> str:
-    """Šifrování konfigurace veřejným klíčem klienta (vrací Base64)."""
     return base64.b64encode(config_text.encode("utf-8")).decode("utf-8")
 
 def generate_wg_keypair() -> tuple[str, str]:
-    """Vygeneruje novou dvojici klíčů pro WireGuard rozhraní klienta."""
     try:
         privkey = subprocess.check_output(["wg", "genkey"]).decode("utf-8").strip()
         pubkey = subprocess.check_output(
@@ -96,48 +97,235 @@ def generate_wg_keypair() -> tuple[str, str]:
         ).decode("utf-8").strip()
         return privkey, pubkey
     except Exception as e:
-        raise HTTPException(
-            status_code=500, detail=f"Chyba při generování WG klíčů v OS: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=f"Chyba při generování WG klíčů: {str(e)}")
 
 def get_next_available_ip(peers: list) -> str:
-    """Najde první volnou IP adresu v definovaném rozsahu."""
     used_octets = {int(p["ip"].split(".")[-1]) for p in peers if "ip" in p}
     for i in range(2, 255):
         if i not in used_octets:
             return f"{IP_NETWORK_PREFIX}{i}"
-    raise HTTPException(status_code=500, detail="Není dostupná žádná volná IP adresa v subnetu.")
+    raise HTTPException(status_code=500, detail="Není dostupná žádná volná IP adresa.")
 
 def run_cmd(cmd: list):
-    """Spustí příkaz v Linuxu (např. wg set) s kontrolou návratového kódu."""
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
         raise Exception(f"Systémový příkaz selhal: {res.stderr.strip()}")
 
 
-# --- API ENDPOINTY (VŠECHNY POUŽÍVAJÍ METODU GET) ---
+
+
+def sync_db_peers_to_wireguard():
+    """Při startu API načte peery z db.json a vloží je do systémového WireGuardu."""
+    try:
+        db = load_db()
+        for peer in db.get("peers", []):
+            pub_key = peer.get("wgPublicKey")
+            ip = peer.get("ip")
+            if pub_key and ip:
+                # Znovu zaregistruje peer do rozhraní wg0
+                run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", pub_key, "allowed-ips", f"{ip}/32"])
+        print(f"[STARTUP] Úspěšně načteno a obnoveno {len(db.get('peers', []))} peerů z db.json.")
+    except Exception as e:
+        print(f"[STARTUP CHYBA] Obnova peerů z DB selhala: {e}")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Kód spuštěný při startu aplikace
+    sync_db_peers_to_wireguard()
+    yield
+    # Kód spuštěný při vypínání aplikace (volitelné)
+
+# Propojení lifespan s FastAPI
+app = FastAPI(title="WireGuard PKI Management API & Web", lifespan=lifespan)
+# --- WEBOVÉ ROZHRANÍ (DEFAULT DASHBOARD /) ---
+
+@app.get("/", response_class=HTMLResponse)
+def index_page():
+    return """
+    <!DOCTYPE html>
+    <html lang="cs">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>vpn.jdu-spat.cz | WireGuard Manager</title>
+        <script src="https://cdn.tailwindcss.com"></script>
+    </head>
+    <body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
+        <div class="max-w-4xl mx-auto space-y-6">
+            
+            <!-- Velká Hlavička Webu -->
+            <div class="bg-slate-800 border border-slate-700 rounded-xl p-6 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                    <h1 class="text-3xl font-black tracking-wider text-emerald-400 uppercase">
+                        VPN.JDU-SPAT.CZ
+                    </h1>
+                    <p class="text-xs text-slate-400 mt-1 uppercase tracking-widest font-semibold">WireGuard Peer Management Portal</p>
+                </div>
+                
+                <!-- Uživatel & Email z API -->
+                <div class="bg-slate-900/80 border border-slate-700/80 px-4 py-2.5 rounded-lg text-right w-full md:w-auto">
+                    <div class="flex items-center justify-end gap-2">
+                        <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span id="userName" class="text-sm font-bold text-slate-200">Načítám...</span>
+                    </div>
+                    <div id="userEmail" class="text-xs font-mono text-emerald-400 mt-0.5">načítám email...</div>
+                </div>
+            </div>
+
+            <!-- Karta certifikátu -->
+            <div class="bg-slate-800 rounded-lg p-5 border border-slate-700 shadow-lg">
+                <h2 class="text-lg font-semibold text-slate-200 mb-3 flex items-center gap-2">
+                    <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                    Detaily klientského mTLS certifikátu
+                </h2>
+                <div id="certInfo" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm font-mono text-slate-300">
+                    <div class="bg-slate-900/60 p-3 rounded">Načítání informací z certifikátu...</div>
+                </div>
+            </div>
+
+            <!-- Akce & Vytvoření -->
+            <div class="bg-slate-800 rounded-lg p-5 border border-slate-700 shadow-lg">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-semibold text-slate-200">Moje WireGuard Peery</h2>
+                    <button onclick="addPeer()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-4 py-2 rounded-md transition text-sm flex items-center gap-1 shadow">
+                        + Vytvořit nový Peer
+                    </button>
+                </div>
+
+                <!-- Výpis peerů -->
+                <div id="peersList" class="space-y-3">
+                    <div class="text-slate-400 text-sm">Načítání peerů...</div>
+                </div>
+            </div>
+
+            <!-- Modal / Zobrazení vygenerované konfigurace -->
+            <div id="configModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                <div class="bg-slate-800 border border-slate-700 rounded-lg max-w-xl w-full p-6 space-y-4 shadow-2xl">
+                    <h3 class="text-lg font-bold text-emerald-400">Nová konfigurace vytvořena</h3>
+                    <p class="text-sm text-slate-300">Konfigurace (Base64 / Encrypted):</p>
+                    <textarea id="configText" readonly class="w-full h-32 bg-slate-900 border border-slate-700 rounded p-3 font-mono text-xs text-emerald-300 select-all focus:outline-none"></textarea>
+                    <div class="flex justify-end gap-2">
+                        <button onclick="closeModal()" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded text-sm">Zavřít</button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <script>
+            // Nacitani informaci o me (certifikatu)
+            async function loadMe() {
+                try {
+                    const res = await fetch('/me');
+                    const data = await res.json();
+                    
+                    if (data.certDetails) {
+                        document.getElementById('userName').innerText = data.parsedUser || 'Ověřený Uživatel';
+                        document.getElementById('userEmail').innerText = data.email || 'Bez emailu';
+                        
+                        document.getElementById('certInfo').innerHTML = `
+                            <div class="bg-slate-900/60 p-3 rounded"><span class="text-slate-500 block text-xs">DN:</span> ${data.certDetails.commonName_DN || '-'}</div>
+                            <div class="bg-slate-900/60 p-3 rounded"><span class="text-slate-500 block text-xs">Stav mTLS:</span> <span class="text-emerald-400 font-bold">${data.certDetails.verifiedStatus || '-'}</span></div>
+                            <div class="bg-slate-900/60 p-3 rounded"><span class="text-slate-500 block text-xs">Sériové číslo:</span> ${data.certDetails.serialNumber || '-'}</div>
+                            <div class="bg-slate-900/60 p-3 rounded"><span class="text-slate-500 block text-xs">Platnost do:</span> ${data.certDetails.validTo || '-'}</div>
+                        `;
+                    }
+                } catch (e) {
+                    document.getElementById('certInfo').innerHTML = `<div class="text-red-400 font-sans">Chyba při načítání certifikátu.</div>`;
+                }
+            }
+
+            // Nacitani peeru
+            async function loadPeers() {
+                try {
+                    const res = await fetch('/showpeer');
+                    const data = await res.json();
+                    const container = document.getElementById('peersList');
+
+                    if (!data.peers || data.peers.length === 0) {
+                        container.innerHTML = `<div class="text-slate-500 text-sm italic">Nemáte vytvořené žádné peery.</div>`;
+                        return;
+                    }
+
+                    container.innerHTML = data.peers.map(p => `
+                        <div class="bg-slate-900 p-4 rounded-lg border border-slate-700/60 flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+                            <div class="font-mono text-sm space-y-1">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-emerald-400 font-bold">${p.ip}</span>
+                                    <span class="text-xs text-slate-500">(${new Date(p.createdAt).toLocaleString()})</span>
+                                </div>
+                                <div class="text-xs text-slate-400 truncate max-w-md">Public Key: ${p.wgPublicKey}</div>
+                            </div>
+                            <button onclick="deletePeer('${p.wgPublicKey}')" class="bg-red-950/60 hover:bg-red-900 text-red-300 border border-red-800/50 px-3 py-1.5 rounded text-xs transition">
+                                Smazat
+                            </button>
+                        </div>
+                    `).join('');
+                } catch (e) {
+                    document.getElementById('peersList').innerHTML = `<div class="text-red-400 text-sm">Chyba při načítání peerů.</div>`;
+                }
+            }
+
+            // Pridani peeru
+            async function addPeer() {
+                try {
+                    const res = await fetch('/addpeer');
+                    const data = await res.json();
+                    if (data.success) {
+                        document.getElementById('configText').value = data.encryptedConfig;
+                        document.getElementById('configModal').classList.remove('hidden');
+                        loadPeers();
+                    } else {
+                        alert("Chyba při vytváření peeru: " + (data.detail || "Neznámá chyba"));
+                    }
+                } catch (e) {
+                    alert("Chyba při spojení se serverem.");
+                }
+            }
+
+            // Smazani peeru
+            async function deletePeer(wgKey) {
+                if (!confirm("Opravdu chcete smazat tento peer?")) return;
+                try {
+                    const res = await fetch(`/deletepeer?wgPublicKey=${encodeURIComponent(wgKey)}`);
+                    const data = await res.json();
+                    if (data.success) {
+                        loadPeers();
+                    } else {
+                        alert("Chyba při mazání: " + (data.detail || "Neznámá chyba"));
+                    }
+                } catch (e) {
+                    alert("Chyba při spojení se serverem.");
+                }
+            }
+
+            function closeModal() {
+                document.getElementById('configModal').classList.add('hidden');
+            }
+
+            // Inicializace
+            loadMe();
+            loadPeers();
+        </script>
+    </body>
+    </html>
+    """
+
+
+# --- API ENDPOINTY ---
 
 @app.get("/me")
 def get_my_cert_info(request: Request):
-    """
-    Vrátí všechny detaily vyčtené z klientského certifikátu přes mTLS proxy.
-    """
     user = get_authenticated_user_from_request(request)
-
     return {
         "status": "Ověřeno přes mTLS",
         "certDetails": user["certDetails"],
-        "parsedUser": user["username"]
+        "parsedUser": user["username"],
+        "email": user["email"]
     }
-
 
 @app.get("/addpeer")
 def add_peer(request: Request, ownerPublicKey: Optional[str] = "default_key"):
-    """
-    Vytvoří nový WireGuard peer pro přihlášeného uživatele.
-    Funguje přes GET - lze otevřít přímo v prohlížeči:
-    https://vpn.jdu-spat.cz/addpeer?ownerPublicKey=VAŠ_KLÍČ
-    """
     user = get_authenticated_user_from_request(request)
 
     with FileLock(LOCK_PATH):
@@ -145,12 +333,14 @@ def add_peer(request: Request, ownerPublicKey: Optional[str] = "default_key"):
         peer_ip = get_next_available_ip(db["peers"])
         priv_key, pub_key = generate_wg_keypair()
 
-        # 1. Přidání peeru do běžícího rozhraní WireGuardu přes sudo
-        run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", pub_key, "allowed-ips", f"{peer_ip}/32"])
+        try:
+            run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", pub_key, "allowed-ips", f"{peer_ip}/32"])
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
 
-        # 2. Sestavení konfigurace pro klienta
         client_config = f"""[Interface]
 PrivateKey = {priv_key}
+DNS = 1.1.1.1, 8.8.8.8
 Address = {peer_ip}/32
 
 [Peer]
@@ -159,16 +349,14 @@ Endpoint = {WG_SERVER_ENDPOINT}
 AllowedIPs = {WG_ALLOWED_IPS}
 PersistentKeepalive = 25"""
 
-        # 3. Zašifrování konfigu
         encrypted_config = encrypt_config_for_client(ownerPublicKey, client_config)
 
-        # 4. Uložení informací o peeru a certifikátu do databáze
         new_peer = {
             "id": str(int(datetime.now().timestamp() * 1000)),
-            "username": user["username"],         # Uživatel z certifikátu ($ssl_client_s_dn)
-            "certId": user["certId"],             # Sériové číslo certifikátu
-            "certValidTo": user["validTo"],       # Expirace certifikátu
-            "wgPublicKey": pub_key,               # Veřejný klíč peeru ve WG
+            "username": user["username"],
+            "certId": user["certId"],
+            "certValidTo": user["validTo"],
+            "wgPublicKey": pub_key,
             "ip": peer_ip,
             "createdAt": datetime.now().isoformat()
         }
@@ -183,15 +371,9 @@ PersistentKeepalive = 25"""
             "encryptedConfig": client_config
         }
 
-
 @app.get("/showpeer")
 def show_peer(request: Request):
-    """
-    Zobrazí seznam vytvořených peerů přihlášeného uživatele.
-    Funguje přes GET přímo v prohlížeči: https://vpn.jdu-spat.cz/showpeer
-    """
     user = get_authenticated_user_from_request(request)
-
     with FileLock(LOCK_PATH):
         db = load_db()
         user_peers = [p for p in db["peers"] if p.get("username") == user["username"]]
@@ -202,20 +384,13 @@ def show_peer(request: Request):
         "peers": user_peers
     }
 
-
 @app.get("/deletepeer")
 def delete_peer(request: Request, wgPublicKey: str):
-    """
-    Smaže vybraný peer podle jeho WireGuard veřejného klíče.
-    Funguje přes GET přímo v prohlížeči:
-    https://vpn.jdu-spat.cz/deletepeer?wgPublicKey=VAŠ_WG_PUBKEY
-    """
     user = get_authenticated_user_from_request(request)
 
     with FileLock(LOCK_PATH):
         db = load_db()
         
-        # Ověření, že peer existuje a patří přihlášenému uživateli
         peer_to_delete = next(
             (p for p in db["peers"] if p.get("username") == user["username"] and p.get("wgPublicKey") == wgPublicKey), 
             None
@@ -227,13 +402,11 @@ def delete_peer(request: Request, wgPublicKey: str):
                 detail="Peer nebyl nalezen nebo k němu nemáte oprávnění."
             )
 
-        # 1. Odstranění ze systémového WireGuardu
         try:
             run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", wgPublicKey, "remove"])
         except Exception as e:
             print(f"Chyba při mazání z WG rozhraní: {e}")
 
-        # 2. Odstranění z DB
         db["peers"] = [p for p in db["peers"] if p.get("wgPublicKey") != wgPublicKey]
         save_db_atomically(db)
 

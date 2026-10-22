@@ -1,0 +1,29 @@
+
+add_header X-Debug-Test "works" always;
+ssl_client_certificate /data/custom_ssl/ca.cer;
+ssl_verify_client on;
+
+# Informace o klientském certifikátu
+location / {
+    # Směrování na vaše Python API (IP a port vašeho backendu)
+    proxy_pass http://10..0.22:6000;
+
+    # Předání mTLS certifikačních hlaviček z Nginxu do HTTP
+    proxy_set_header x-client-cert-cn        $ssl_client_s_dn;
+    proxy_set_header x-client-cert-verified  $ssl_client_verify;
+    proxy_set_header x-client-cert-serial    $ssl_client_serial;
+    proxy_set_header x-client-cert-valid-to  $ssl_client_v_end;
+    proxy_set_header x-proxy-secret          "SEM_VLOZ_SILNY_NAHODNY_SECRET";
+
+    # Standardní proxy hlavičky
+    proxy_set_header Host                    $host;
+    proxy_set_header X-Real-IP               $remote_addr;
+    proxy_set_header X-Forwarded-For         $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto       $scheme;
+    proxy_set_header X-Forwarded-Scheme      $scheme;
+
+    # Podpora pro websockets / keep-alive (volitelně)
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
