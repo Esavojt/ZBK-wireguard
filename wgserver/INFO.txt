@@ -1,0 +1,10 @@
+Tady info co kde je atd
+
+main.py
+	zde je webový server s API
+		:8000/docs -zde je info o api
+	server běží jako služba:
+		sudo nano /etc/systemd/system/wgserver.service
+		sudo systemctl status wgserver
+
+wg0.conf -nachýzí se /etc/wireguard/wg0.conf
