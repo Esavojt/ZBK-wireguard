@@ -142,6 +142,7 @@ subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid,issuer
 keyUsage = critical, nonRepudiation, digitalSignature, keyEncipherment
 extendedKeyUsage = clientAuth, emailProtection
+authorityInfoAccess = OCSP;URI:{settings.ocsp_url}
 
 [ crl_ext ]
 authorityKeyIdentifier=keyid:always
@@ -231,6 +232,123 @@ authorityKeyIdentifier=keyid:always
         if self.ca_crt_path.exists():
             return self.ca_crt_path.read_text(encoding="utf-8")
         return ""
+
+    def process_ocsp_request(self, req_bytes: bytes) -> bytes:
+        """
+        Zpracuje binární DER OCSP požadavek a vrátí podepsanou binární DER OCSP odpověď.
+        Využívá databázi index.txt a klíč CA autority.
+        """
+        if not req_bytes:
+            raise ValueError("Prázdný OCSP požadavek.")
+
+        temp_id = f"ocsp_{int(datetime.now().timestamp() * 1000)}"
+        req_file = self.ca_dir / f"{temp_id}_req.der"
+        resp_file = self.ca_dir / f"{temp_id}_resp.der"
+
+        try:
+            req_file.write_bytes(req_bytes)
+
+            cmd = [
+                "openssl", "ocsp",
+                "-index", str(self.index_path),
+                "-CA", str(self.ca_crt_path),
+                "-rsigner", str(self.ca_crt_path),
+                "-rkey", str(self.ca_key_path),
+                "-reqin", str(req_file),
+                "-respout", str(resp_file),
+                "-ndays", str(settings.ocsp_ndays),
+            ]
+            self._run_cmd(cmd)
+
+            if not resp_file.exists():
+                raise RuntimeError("OpenSSL nevytvořil OCSP odpověď.")
+
+            return resp_file.read_bytes()
+        finally:
+            for f in [req_file, resp_file]:
+                if f.exists():
+                    try:
+                        f.unlink()
+                    except Exception:
+                        pass
+
+    def check_certificate_ocsp(self, serial: str) -> Dict[str, Any]:
+        """
+        Ověří platnost daného certifikátu přes interní OCSP responder.
+        Vrací strukturovaný výsledek (status: good / revoked / unknown, čas aktualizace).
+        """
+        serial = serial.strip().lower()
+        crt_path = self.certs_dir / f"{serial}.crt"
+        if not crt_path.exists():
+            crt_path = self.newcerts_dir / f"{serial.upper()}.pem"
+            if not crt_path.exists():
+                crt_path = self.newcerts_dir / f"{serial}.pem"
+
+        if not crt_path.exists():
+            raise FileNotFoundError(f"Certifikát {serial} nebyl nalezen.")
+
+        temp_id = f"ocsp_chk_{int(datetime.now().timestamp() * 1000)}"
+        req_file = self.ca_dir / f"{temp_id}_req.der"
+        resp_file = self.ca_dir / f"{temp_id}_resp.der"
+
+        try:
+            # 1. Vygenerujeme OCSP požadavek pro daný certifikát
+            self._run_cmd([
+                "openssl", "ocsp",
+                "-issuer", str(self.ca_crt_path),
+                "-cert", str(crt_path),
+                "-reqout", str(req_file),
+            ])
+
+            # 2. Zpracujeme požadavek
+            resp_bytes = self.process_ocsp_request(req_file.read_bytes())
+            resp_file.write_bytes(resp_bytes)
+
+            # 3. Parsujeme textovou odpověď
+            out = self._run_cmd([
+                "openssl", "ocsp",
+                "-respin", str(resp_file),
+                "-text",
+                "-noverify",
+            ])
+
+            status = "unknown"
+            this_update = ""
+            next_update = ""
+            reason = ""
+            revocation_time = ""
+
+            for line in out.splitlines():
+                line_strip = line.strip()
+                if line_strip.startswith("Cert Status:"):
+                    status = line_strip.split(":", 1)[1].strip().lower()
+                elif line_strip.startswith("This Update:"):
+                    this_update = line_strip.split(":", 1)[1].strip()
+                elif line_strip.startswith("Next Update:"):
+                    next_update = line_strip.split(":", 1)[1].strip()
+                elif line_strip.startswith("Reason:"):
+                    reason = line_strip.split(":", 1)[1].strip()
+                elif line_strip.startswith("Revocation Time:"):
+                    revocation_time = line_strip.split(":", 1)[1].strip()
+
+            return {
+                "serial": serial,
+                "status": status,  # "good", "revoked", "unknown"
+                "is_valid": status == "good",
+                "this_update": this_update,
+                "next_update": next_update,
+                "reason": reason if status == "revoked" else None,
+                "revocation_time": revocation_time if status == "revoked" else None,
+                "responder": settings.ca_common_name,
+                "ocsp_url": settings.ocsp_url,
+            }
+        finally:
+            for f in [req_file, resp_file]:
+                if f.exists():
+                    try:
+                        f.unlink()
+                    except Exception:
+                        pass
 
     def create_certificate(
         self,

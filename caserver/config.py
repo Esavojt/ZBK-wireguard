@@ -27,6 +27,10 @@ class Settings(BaseModel):
     default_cert_days: int = int(os.getenv("DEFAULT_CERT_DAYS", "365"))
     crl_days: int = int(os.getenv("CRL_DAYS", "30"))
     
+    # OCSP Responder settings
+    ocsp_url: str = os.getenv("OCSP_URL", f"http://localhost:{int(os.getenv('PORT', '7000'))}/ocsp")
+    ocsp_ndays: int = int(os.getenv("OCSP_NDAYS", "7"))
+
     # VPN Server webhook for revocation
     vpn_revoke_url: str = os.getenv("VPN_REVOKE_URL", "https://vpn.jdu-spat.cz/revoke")
     vpn_webhook_secret: str = os.getenv("VPN_WEBHOOK_SECRET", "")

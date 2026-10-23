@@ -69,7 +69,8 @@
         <div class="stat-title">Veřejné CA zdroje</div>
         <div class="quick-links" style="margin-top: 0.6rem;">
             <a href="/ca.crt" download class="btn btn-outline btn-sm">Root CA (.crt)</a>
-            <a href="/crl.pem" download class="btn btn-outline btn-sm">Veřejný CRL (.pem)</a>
+            <a href="/crl.pem" download class="btn btn-outline btn-sm">CRL (.pem)</a>
+            <a href="/ocsp" target="_blank" class="btn btn-outline btn-sm" title="RFC 6960 OCSP Responder">OCSP Responder</a>
         </div>
     </div>
 </div>
@@ -199,6 +200,9 @@
                         </td>
                         <td style="text-align: right;">
                             <div style="display: inline-flex; gap: 0.35rem; justify-content: flex-end;">
+                                <button type="button" class="btn btn-outline btn-sm" onclick="testOcsp('{{ cert.serial }}', this)" title="Ověřit platnost certifikátu přes OCSP v reálném čase">
+                                    🔍 OCSP
+                                </button>
                                 <a href="/api/certificates/{{ cert.serial }}/download?format=p12" class="btn btn-outline btn-sm" title="Stáhnout PKCS#12 archiv pro Firefox a systémové úložiště certifikátů (.p12)">
                                     P12 (Firefox)
                                 </a>
@@ -292,6 +296,33 @@
                 row.style.display = 'none';
             }
         });
+    }
+
+    async function testOcsp(serial, btn) {
+        const originalText = btn.innerHTML;
+        btn.innerHTML = '⏳ Ověřuji...';
+        btn.disabled = true;
+        try {
+            const resp = await fetch(`/api/certificates/${serial}/ocsp`);
+            const data = await resp.json();
+            if (data.status === 'good') {
+                btn.innerHTML = '✔ OCSP: Platný';
+                btn.style.color = '#059669';
+                btn.style.borderColor = '#059669';
+            } else if (data.status === 'revoked') {
+                btn.innerHTML = '✖ OCSP: Revokován';
+                btn.style.color = '#dc2626';
+                btn.style.borderColor = '#dc2626';
+            } else {
+                btn.innerHTML = `❓ OCSP: ${data.status}`;
+            }
+        } catch (err) {
+            btn.innerHTML = 'Chyba spojení';
+        } finally {
+            setTimeout(() => {
+                btn.disabled = false;
+            }, 3000);
+        }
     }
 </script>
 {% endblock %}

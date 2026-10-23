@@ -1,4 +1,6 @@
+import base64
 import logging
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
@@ -209,10 +211,60 @@ def health_check():
         "status": "healthy",
         "ca_name": settings.ca_common_name,
         "ca_org": settings.ca_org,
+        "ocsp_responder_url": settings.ocsp_url,
         "total_certificates": len(certs),
         "valid_certificates": sum(1 for c in certs if c.get("status") == "VALID"),
         "revoked_certificates": sum(1 for c in certs if c.get("status") == "REVOKED"),
     }
+
+
+# --- OCSP RESPONDER (RFC 6960) ---
+
+@app.post("/ocsp", tags=["OCSP Responder"])
+async def ocsp_responder_post(request: Request):
+    """
+    RFC 6960 Online Certificate Status Protocol (OCSP) Responder endpoint (HTTP POST).
+    Přijímá binární DER požadavek (application/ocsp-request) a vrací binární DER odpověď (application/ocsp-response).
+    """
+    req_bytes = await request.body()
+    if not req_bytes:
+        raise HTTPException(status_code=400, detail="Prázdné tělo OCSP požadavku.")
+    try:
+        resp_bytes = ca_mgr.process_ocsp_request(req_bytes)
+        return Response(content=resp_bytes, media_type="application/ocsp-response")
+    except Exception as e:
+        logger.error(f"Chyba při zpracování OCSP požadavku: {e}")
+        raise HTTPException(status_code=500, detail=f"Chyba OCSP responderu: {str(e)}")
+
+@app.get("/ocsp", tags=["OCSP Responder"])
+async def ocsp_responder_info():
+    """Informace o běžícím OCSP responderu."""
+    return {
+        "service": "Online Certificate Status Protocol (OCSP) Responder",
+        "status": "online",
+        "ca": settings.ca_common_name,
+        "org": settings.ca_org,
+        "ocsp_url": settings.ocsp_url,
+        "standard": "RFC 6960",
+        "usage": "POST /ocsp s tělem typu application/ocsp-request nebo GET /ocsp/{base64_encoded_request}",
+    }
+
+@app.get("/ocsp/{b64_request:path}", tags=["OCSP Responder"])
+async def ocsp_responder_get(b64_request: str):
+    """
+    RFC 6960 OCSP Responder endpoint (HTTP GET s URL-encoded base64 DER).
+    """
+    try:
+        unquoted = urllib.parse.unquote(b64_request)
+        padding = len(unquoted) % 4
+        if padding:
+            unquoted += "=" * (4 - padding)
+        req_bytes = base64.b64decode(unquoted)
+        resp_bytes = ca_mgr.process_ocsp_request(req_bytes)
+        return Response(content=resp_bytes, media_type="application/ocsp-response")
+    except Exception as e:
+        logger.error(f"Chyba při zpracování GET OCSP požadavku: {e}")
+        raise HTTPException(status_code=400, detail=f"Neplatný GET OCSP požadavek: {str(e)}")
 
 
 # --- WEBOVÉ ROZHRANÍ (HTML DASHBOARD) ---
@@ -459,6 +511,23 @@ def api_download_certificate(
         media_type=media_type,
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+@app.get("/api/certificates/{serial}/ocsp", tags=["REST API - Certifikáty"])
+def api_check_certificate_ocsp(
+    serial: str,
+    _: bool = Depends(get_current_admin),
+):
+    """
+    Ověří platnost certifikátu v reálném čase přes interní OCSP responder.
+    Vrací detailní stav (good / revoked / unknown), platnost OCSP odpovědi a důvod revokace.
+    """
+    try:
+        result = ca_mgr.check_certificate_ocsp(serial)
+        return result
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Chyba při OCSP ověřování: {str(e)}")
 
 @app.post("/api/certificates/{serial}/revoke", tags=["REST API - Certifikáty"])
 async def api_revoke_certificate(
