@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+
+{% block title %}Správa certifikátů | jdu-spat.cz CA{% endblock %}
+
+{% block content %}
+<!-- Flash zprávy -->
+{% if success_msg %}
+<div class="alert alert-success">
+    <div>
+        <strong>Úspěch:</strong> {{ success_msg }}
+        {% if new_cert %}
+        <div style="margin-top: 0.5rem;">
+            <span>Vystaveno pro: <strong>{{ new_cert.common_name }}</strong> ({{ new_cert.email }}) | Sériové číslo: <code>{{ new_cert.serial }}</code></span>
+            <div style="margin-top: 0.5rem;">
+                <a href="/api/certificates/{{ new_cert.serial }}/download?format=pem" class="btn btn-primary btn-sm">
+                    ⬇ Stáhnout PEM balíček (Klíč + Certifikát)
+                </a>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if revoke_msg %}
+<div class="alert alert-danger">
+    <div>
+        <strong>Revokace:</strong> {{ revoke_msg }}
+        {% if webhook_info %}
+        <div style="margin-top: 0.4rem; font-size: 0.825rem;">
+            {% if webhook_info.success %}
+                <span style="color: #065f46;">✔ Webhook byl úspěšně doručen na VPN server (HTTP {{ webhook_info.status_code }}).</span>
+            {% else %}
+                <span style="color: #991b1b;">⚠ Upozornění: Webhook na VPN server selhal: {{ webhook_info.error }}</span>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+{% if error_msg %}
+<div class="alert alert-danger">
+    <span><strong>Chyba:</strong> {{ error_msg }}</span>
+</div>
+{% endif %}
+
+<!-- Statistiky -->
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-title">Celkem certifikátů</div>
+        <div class="stat-value">{{ certs|length }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-title">Platné certifikáty</div>
+        <div class="stat-value" style="color: #059669;">{{ valid_count }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-title">Revokované certifikáty</div>
+        <div class="stat-value" style="color: #dc2626;">{{ revoked_count }}</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-title">Veřejné CA zdroje</div>
+        <div class="quick-links" style="margin-top: 0.6rem;">
+            <a href="/ca.crt" download class="btn btn-outline btn-sm">Root CA (.crt)</a>
+            <a href="/crl.pem" download class="btn btn-outline btn-sm">Veřejný CRL (.pem)</a>
+        </div>
+    </div>
+</div>
+
+<!-- Formulář pro vytvoření nového certifikátu -->
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Vytvořit nový uživatelský certifikát</h2>
+    </div>
+    <div class="card-body">
+        <form action="/web/certificates" method="post" id="create-cert-form">
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="first_name" class="form-label">Jméno</label>
+                    <input 
+                        type="text" 
+                        id="first_name" 
+                        name="first_name" 
+                        class="form-control" 
+                        placeholder="Jan" 
+                        required
+                    >
+                </div>
+                <div class="form-group">
+                    <label for="last_name" class="form-label">Příjmení</label>
+                    <input 
+                        type="text" 
+                        id="last_name" 
+                        name="last_name" 
+                        class="form-control" 
+                        placeholder="Novák" 
+                        required
+                    >
+                </div>
+                <div class="form-group">
+                    <label for="email" class="form-label">Email uživatele</label>
+                    <input 
+                        type="email" 
+                        id="email" 
+                        name="email" 
+                        class="form-control" 
+                        placeholder="jan.novak@jdu-spat.cz" 
+                        required
+                    >
+                    <p class="form-hint">Automaticky generováno ve tvaru <code>jmeno.prijmeni@jdu-spat.cz</code></p>
+                </div>
+                <div class="form-group" style="max-width: 140px;">
+                    <label for="days" class="form-label">Platnost (dny)</label>
+                    <input 
+                        type="number" 
+                        id="days" 
+                        name="days" 
+                        class="form-control" 
+                        value="365" 
+                        min="1" 
+                        max="3650" 
+                        required
+                    >
+                </div>
+            </div>
+
+            <div style="margin-top: 0.5rem;">
+                <button type="submit" class="btn btn-primary">
+                    ➕ Vytvořit a vystavit certifikát
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Tabulka certifikátů -->
+<div class="card">
+    <div class="card-header">
+        <h2 class="card-title">Seznam certifikátů</h2>
+    </div>
+    <div class="card-body">
+        <div class="table-toolbar">
+            <div class="filter-tabs">
+                <button type="button" class="filter-tab active" onclick="setFilter('all', this)">Všechny ({{ certs|length }})</button>
+                <button type="button" class="filter-tab" onclick="setFilter('valid', this)">Platné ({{ valid_count }})</button>
+                <button type="button" class="filter-tab" onclick="setFilter('revoked', this)">Revokované ({{ revoked_count }})</button>
+            </div>
+            <input 
+                type="text" 
+                id="search-box" 
+                class="form-control search-input" 
+                placeholder="Hledat jméno, email, serial..." 
+                oninput="filterTable()"
+            >
+        </div>
+
+        <div class="table-responsive">
+            <table class="table" id="certs-table">
+                <thead>
+                    <tr>
+                        <th>Sériové číslo</th>
+                        <th>Jméno</th>
+                        <th>Email</th>
+                        <th>Platnost do</th>
+                        <th>Stav</th>
+                        <th style="text-align: right;">Akce</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for cert in certs %}
+                    <tr class="cert-row" data-status="{{ cert.status|lower }}" data-search="{{ cert.serial }} {{ cert.common_name }} {{ cert.email }}">
+                        <td>
+                            <span class="code-serial">{{ cert.serial }}</span>
+                        </td>
+                        <td>
+                            <strong>{{ cert.common_name }}</strong>
+                        </td>
+                        <td>{{ cert.email }}</td>
+                        <td>{{ cert.valid_to or '-' }}</td>
+                        <td>
+                            {% if cert.status == 'VALID' %}
+                                <span class="badge badge-valid">Platný</span>
+                            {% elif cert.status == 'REVOKED' %}
+                                <span class="badge badge-revoked" title="Revokováno: {{ cert.revoked_at or '-' }}">Revokován</span>
+                            {% else %}
+                                <span class="badge badge-revoked">{{ cert.status }}</span>
+                            {% endif %}
+                        </td>
+                        <td style="text-align: right;">
+                            <div style="display: inline-flex; gap: 0.35rem; justify-content: flex-end;">
+                                <a href="/api/certificates/{{ cert.serial }}/download?format=pem" class="btn btn-outline btn-sm" title="Stáhnout PEM balíček (Key + Cert)">
+                                    PEM
+                                </a>
+                                <a href="/api/certificates/{{ cert.serial }}/download?format=cert" class="btn btn-outline btn-sm" title="Stáhnout certifikát (.crt)">
+                                    CRT
+                                </a>
+                                {% if cert.status == 'VALID' %}
+                                <form action="/web/certificates/{{ cert.serial }}/revoke" method="post" style="display:inline;" onsubmit="return confirm('Opravdu chcete revokovat certifikát pro {{ cert.common_name }} (serial: {{ cert.serial }})? Tato akce je nevratná a certifikát bude zařazen do CRL.');">
+                                    <button type="submit" class="btn btn-danger btn-sm">
+                                        Revokovat
+                                    </button>
+                                </form>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+                            Zatím nebyly vytvořeny žádné certifikáty.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Automatické generování emailu z Jména a Příjmení
+    const fnInput = document.getElementById('first_name');
+    const lnInput = document.getElementById('last_name');
+    const emailInput = document.getElementById('email');
+    let emailManuallyEdited = false;
+
+    emailInput.addEventListener('input', () => {
+        emailManuallyEdited = emailInput.value.trim() !== '';
+    });
+
+    function cleanString(str) {
+        return str
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+    }
+
+    function updateEmailSuggestion() {
+        if (emailManuallyEdited) return;
+        const fn = cleanString(fnInput.value);
+        const ln = cleanString(lnInput.value);
+        if (fn || ln) {
+            const prefix = fn && ln ? `${fn}.${ln}` : (fn || ln);
+            emailInput.value = `${prefix}@jdu-spat.cz`;
+        } else {
+            emailInput.value = '';
+        }
+    }
+
+    fnInput.addEventListener('input', updateEmailSuggestion);
+    lnInput.addEventListener('input', updateEmailSuggestion);
+
+    // Filtrování tabulky
+    let currentFilter = 'all';
+
+    function setFilter(filter, btn) {
+        currentFilter = filter;
+        document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        filterTable();
+    }
+
+    function filterTable() {
+        const query = document.getElementById('search-box').value.toLowerCase().trim();
+        const rows = document.querySelectorAll('.cert-row');
+
+        rows.forEach(row => {
+            const status = row.getAttribute('data-status');
+            const searchData = row.getAttribute('data-search').toLowerCase();
+
+            const statusMatches = (currentFilter === 'all') || (status === currentFilter);
+            const queryMatches = !query || searchData.includes(query);
+
+            if (statusMatches && queryMatches) {
+                row.style.display = '';
+            } else {
+                row.style.display = 'none';
+            }
+        });
+    }
+</script>
+{% endblock %}

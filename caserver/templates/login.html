@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Přihlášení správce | jdu-spat.cz CA{% endblock %}
+
+{% block content %}
+<div class="login-wrapper">
+    <div class="login-card">
+        <h1 class="login-title">Správa CA Serveru</h1>
+        <p class="login-subtitle">Zadejte administrátorské heslo pro přístup k tvorbě a správě certifikátů firmy jdu-spat.cz</p>
+
+        {% if error %}
+        <div class="alert alert-danger">
+            <span>{{ error }}</span>
+        </div>
+        {% endif %}
+
+        <form action="/login" method="post">
+            <div class="form-group">
+                <label for="password" class="form-label">Admin heslo</label>
+                <input 
+                    type="password" 
+                    id="password" 
+                    name="password" 
+                    class="form-control" 
+                    placeholder="••••••••••••" 
+                    required 
+                    autofocus
+                >
+                <p class="form-hint">Výchozí heslo je konfigurovatelné v proměnné prostředí <code>ADMIN_PASSWORD</code>.</p>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">
+                Přihlásit se do CA
+            </button>
+        </form>
+    </div>
+</div>
+{% endblock %}

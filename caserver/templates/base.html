@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}jdu-spat.cz CA Server{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header class="navbar">
+        <a href="/" class="nav-brand">
+            <span class="brand-badge">PKI</span>
+            <span>jdu-spat.cz CA</span>
+        </a>
+        <div class="nav-links">
+            {% if is_authenticated %}
+                <a href="/ca.crt" class="nav-link" download="ca.crt" title="Stáhnout veřejný kořenový certifikát CA">
+                    ⬇ Root CA (.crt)
+                </a>
+                <a href="/crl.pem" class="nav-link" download="crl.pem" title="Stáhnout veřejný CRL seznam revokací">
+                    ⬇ CRL (.pem)
+                </a>
+                <a href="/docs" target="_blank" class="nav-link" title="Interaktivní REST API dokumentace">
+                    Swagger API
+                </a>
+                <form action="/logout" method="post" style="display:inline;">
+                    <button type="submit" class="nav-btn-logout">Odhlásit se</button>
+                </form>
+            {% else %}
+                <a href="/ca.crt" class="nav-link" download="ca.crt">Root CA</a>
+                <a href="/crl.pem" class="nav-link" download="crl.pem">CRL</a>
+            {% endif %}
+        </div>
+    </header>
+
+    <main class="container">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer">
+        &copy; 2026 jdu-spat.cz | Interní certifikační autorita (CA) & WireGuard PKI
+    </footer>
+</body>
+</html>
