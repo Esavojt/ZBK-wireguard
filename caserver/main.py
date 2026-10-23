@@ -128,6 +128,7 @@ class CertResponse(BaseModel):
     revoked_at: Optional[str] = None
     revocation_reason: Optional[str] = None
     bundle_filename: Optional[str] = None
+    p12_filename: Optional[str] = None
 
 
 # --- POMOCNÉ FUNKCE PRO WEBHOOK ---
@@ -416,12 +417,14 @@ def api_get_certificate(
 @app.get("/api/certificates/{serial}/download", tags=["REST API - Certifikáty"])
 def api_download_certificate(
     serial: str,
-    format: Literal["pem", "cert", "key"] = Query("pem", description="Formát souboru: pem (klíč+cert), cert (.crt), key (.key)"),
+    format: Literal["pem", "p12", "cert", "key"] = Query("pem", description="Formát souboru: pem (klíč+cert), p12 (PKCS#12 pro Firefox), cert (.crt), key (.key)"),
+    password: Optional[str] = Query("", description="Heslo pro PKCS#12 archiv (výchozí: bez hesla)"),
     _: bool = Depends(get_current_admin),
 ):
     """
     Stáhne certifikát ve vybraném formátu:
     - pem: sloučený PEM balíček obsahující privátní klíč i certifikát (výchozí)
+    - p12: PKCS#12 archiv pro Firefox a systémové úložiště certifikátů (včetně CA řetězce)
     - cert: samotný veřejný certifikát (.crt)
     - key: samotný privátní klíč (.key)
     """
@@ -433,6 +436,13 @@ def api_download_certificate(
         content = cert["pem"]
         filename = cert.get("bundle_filename") or f"{serial}.pem"
         media_type = "application/x-pem-file"
+    elif format == "p12":
+        try:
+            content = ca_mgr.generate_pkcs12(serial, password=password or "")
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Chyba při generování PKCS#12: {str(e)}")
+        filename = cert.get("p12_filename") or f"{serial}.p12"
+        media_type = "application/x-pkcs12"
     elif format == "cert":
         content = cert["crt"]
         filename = f"{serial}.crt"

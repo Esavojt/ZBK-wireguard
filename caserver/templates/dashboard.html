@@ -10,12 +10,18 @@
         <strong>Úspěch:</strong> {{ success_msg }}
         {% if new_cert %}
         <div style="margin-top: 0.5rem;">
-            <span>Vystaveno pro: <strong>{{ new_cert.common_name }}</strong> ({{ new_cert.email }}) | Sériové číslo: <code>{{ new_cert.serial }}</code></span>
-            <div style="margin-top: 0.5rem;">
+            <span>Vystaveno pro (CN): <strong>{{ new_cert.common_name }}</strong> ({{ new_cert.email }}) | Sériové číslo: <code>{{ new_cert.serial }}</code></span>
+            <div style="margin-top: 0.6rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
                 <a href="/api/certificates/{{ new_cert.serial }}/download?format=pem" class="btn btn-primary btn-sm">
                     ⬇ Stáhnout PEM balíček (Klíč + Certifikát)
                 </a>
+                <a href="/api/certificates/{{ new_cert.serial }}/download?format=p12" class="btn btn-outline btn-sm" style="background: #ffffff; font-weight: 600;" title="PKCS#12 archiv pro import do prohlížeče Mozilla Firefox">
+                    🦊 Stáhnout PKCS#12 pro Firefox (.p12)
+                </a>
             </div>
+            <p style="font-size: 0.775rem; color: #065f46; margin-top: 0.4rem;">
+                🦊 <strong>Tip pro Firefox:</strong> V Nastavení ➔ Soukromí a zabezpečení ➔ Certifikáty ➔ Zobrazit certifikáty ➔ <em>Vaše certifikáty</em> klikněte na <strong>Importovat...</strong> a vyberte <code>.p12</code>. Heslo ponechte prázdné (stiskněte Enter).
+            </p>
         </div>
         {% endif %}
     </div>
@@ -125,6 +131,10 @@
                 </div>
             </div>
 
+            <p class="form-hint" style="margin-top: -0.3rem; margin-bottom: 0.9rem;">
+                ℹ <em>Jméno i Příjmení můžete zadat běžně s diakritikou. Common Name (CN) v certifikátu se automaticky převede bez háčků a čárek pro bezproblémové zpracování v Nginxu a VPN.</em>
+            </p>
+
             <div style="margin-top: 0.5rem;">
                 <button type="submit" class="btn btn-primary">
                     ➕ Vytvořit a vystavit certifikát
@@ -189,6 +199,9 @@
                         </td>
                         <td style="text-align: right;">
                             <div style="display: inline-flex; gap: 0.35rem; justify-content: flex-end;">
+                                <a href="/api/certificates/{{ cert.serial }}/download?format=p12" class="btn btn-outline btn-sm" title="Stáhnout PKCS#12 archiv pro Firefox a systémové úložiště certifikátů (.p12)">
+                                    P12 (Firefox)
+                                </a>
                                 <a href="/api/certificates/{{ cert.serial }}/download?format=pem" class="btn btn-outline btn-sm" title="Stáhnout PEM balíček (Key + Cert)">
                                     PEM
                                 </a>

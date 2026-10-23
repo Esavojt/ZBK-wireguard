@@ -11,13 +11,15 @@ Lehký, moderní a snadno rozšiřitelný CA server (Certificate Authority) naps
    - REST API podporuje jak Session cookie, tak hlavičky `Authorization: Bearer <heslo>` nebo `X-Admin-Password: <heslo>`.
    - Výchozí heslo je `admin123` (lze libovolně změnit v konfiguraci).
 
-2. **Automatická tvorba certifikátů pro uživatele**:
-   - Vytvoření certifikátu zadáním **Jména** a **Příjmení** (např. *Jan Novák*).
-   - Email je automaticky vygenerován ve formátu `jmeno.prijmeni@jdu-spat.cz` s ošetřením české diakritiky (např. `jan.novak@jdu-spat.cz`), s možností manuální úpravy.
+2. **Automatická tvorba certifikátů pro uživatele (CN bez diakritiky)**:
+   - Vytvoření certifikátu zadáním **Jména** a **Příjmení** (např. *Jiří Novák*).
+   - **Common Name (CN)** je v certifikátu automaticky převeden **bez háčků a čárek** (např. `CN=Jiri Novak`), aby nedocházelo k poškození kódování v HTTP hlavičkách Nginxu (`$ssl_client_s_dn`) a WireGuardu.
+   - Email je automaticky vygenerován ve formátu `jmeno.prijmeni@jdu-spat.cz` s ošetřením české diakritiky (např. `jiri.novak@jdu-spat.cz`), s možností manuální úpravy.
    - Certifikát obsahuje rozšíření pro mTLS autentizaci (`clientAuth`), ochranu emailu (`emailProtection`) a Subject Alternative Name (SAN `email:jmeno.prijmeni@jdu-spat.cz`).
 
-3. **Export v PEM formátu (Key + Cert)**:
-   - Export kompletního balíčku obsahujícího jak privátní klíč, tak klientský certifikát (`.pem`), připravený k okamžitému použití v klientských aplikacích / VPN / WireGuard.
+3. **Export do PKCS#12 (`.p12`) pro Firefox i PEM (`.pem`)**:
+   - **PKCS#12 (`.p12`)**: Formát určený pro přímý import do prohlížeče **Mozilla Firefox**, Windows Certificate Store i macOS Klíčenky. Obsahuje privátní klíč, uživatelský certifikát i kořenovou CA autoritu. Výchozí heslo archivu je prázdné (ve Firefoxu stačí při importu stisknout Enter).
+   - **PEM (`.pem`)**: Export kompletního textového balíčku obsahujícího privátní klíč i certifikát pro skripty a WireGuard.
    - Možnost stažení i samostatného certifikátu (`.crt`) či privátního klíče (`.key`).
 
 4. **Přehledné webové rozhraní**:
@@ -147,7 +149,7 @@ uv run python test_caserver.py
 | `GET` | `/api/certificates` | Seznam certifikátů (`?status=valid\|revoked\|all`) | **Ano** |
 | `POST` | `/api/certificates` | Vytvoření nového certifikátu | **Ano** |
 | `GET` | `/api/certificates/{serial}` | Detail certifikátu | **Ano** |
-| `GET` | `/api/certificates/{serial}/download` | Stažení souboru (`?format=pem\|cert\|key`) | **Ano** |
+| `GET` | `/api/certificates/{serial}/download` | Stažení souboru (`?format=pem\|p12\|cert\|key`) | **Ano** |
 | `POST` | `/api/certificates/{serial}/revoke` | Revokace certifikátu + CRL + Webhook | **Ano** |
 
 ### Příklad vytvoření certifikátu přes `curl`:
@@ -157,13 +159,20 @@ curl -X POST http://localhost:7000/api/certificates \
   -H "Authorization: Bearer admin123" \
   -H "Content-Type: application/json" \
   -d '{
-    "first_name": "Jan",
+    "first_name": "Jiří",
     "last_name": "Novák",
     "days": 365
   }'
 ```
 
-Odpověď obsahuje kompletní metadata i text exportovatelného balíčku `pem` (privátní klíč + klientský certifikát).
+Odpověď obsahuje kompletní metadata (s `common_name="Jiri Novak"`) i text exportovatelného balíčku `pem` (privátní klíč + klientský certifikát).
+
+### Příklad stažení PKCS#12 pro Firefox (`.p12`):
+
+```bash
+curl -O -J -H "Authorization: Bearer admin123" \
+  "http://localhost:7000/api/certificates/1000/download?format=p12"
+```
 
 ### Příklad stažení PEM balíčku:
 

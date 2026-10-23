@@ -22,6 +22,14 @@ def slugify_to_ascii(s: str) -> str:
     return cleaned
 
 
+def remove_accents(s: str) -> str:
+    """Odstraní diakritiku (háčky, čárky), zachová velikost písmen a mezery pro CN."""
+    normalized = unicodedata.normalize("NFKD", s.strip())
+    ascii_str = "".join(c for c in normalized if not unicodedata.combining(c))
+    ascii_str = re.sub(r"[^\w\s\-\.]", "", ascii_str)
+    return re.sub(r"\s+", " ", ascii_str).strip()
+
+
 def generate_email_from_name(first_name: str, last_name: str, domain: str = "jdu-spat.cz") -> str:
     """Vygeneruje email ve formátu jmeno.prijmeni@jdu-spat.cz s odstraněním diakritiky."""
     fn = slugify_to_ascii(first_name)
@@ -41,6 +49,7 @@ class CAManager:
         self.certs_dir = self.ca_dir / "certs"
         self.keys_dir = self.ca_dir / "keys"
         self.bundles_dir = self.ca_dir / "bundles"
+        self.p12_dir = self.ca_dir / "p12"
         self.newcerts_dir = self.ca_dir / "newcerts"
         self.crl_dir = self.ca_dir / "crl"
         
@@ -140,7 +149,7 @@ authorityKeyIdentifier=keyid:always
 
     def ensure_ca(self) -> None:
         """Inicializuje adresářovou strukturu a vytvoří kořenovou CA, pokud neexistuje."""
-        for d in [self.ca_dir, self.certs_dir, self.keys_dir, self.bundles_dir, self.newcerts_dir, self.crl_dir]:
+        for d in [self.ca_dir, self.certs_dir, self.keys_dir, self.bundles_dir, self.p12_dir, self.newcerts_dir, self.crl_dir]:
             d.mkdir(parents=True, exist_ok=True)
 
         if not self.index_path.exists():
@@ -242,7 +251,13 @@ authorityKeyIdentifier=keyid:always
         if not first_name or not last_name:
             raise ValueError("Jméno i Příjmení jsou povinné údaje.")
 
-        full_name = f"{first_name} {last_name}"
+        # Odstranění diakritiky (háčků a čárek) z CN, aby nedocházelo k rozbití formátu a hlaviček
+        clean_first = remove_accents(first_name)
+        clean_last = remove_accents(last_name)
+        common_name = f"{clean_first} {clean_last}".strip()
+        if not common_name:
+            common_name = f"{slugify_to_ascii(first_name)} {slugify_to_ascii(last_name)}".strip() or "User"
+
         email = (email or "").strip()
         if not email:
             email = generate_email_from_name(first_name, last_name, domain=settings.ca_org)
@@ -261,7 +276,7 @@ authorityKeyIdentifier=keyid:always
 
         try:
             # 1. Vygenerování klientského klíče a CSR se SAN
-            subject = f"/C={settings.ca_country}/O={settings.ca_org}/CN={full_name}/emailAddress={email}"
+            subject = f"/C={settings.ca_country}/O={settings.ca_org}/CN={common_name}/emailAddress={email}"
             san_ext = f"subjectAltName=email:{email}"
             
             self._run_cmd([
@@ -327,7 +342,8 @@ authorityKeyIdentifier=keyid:always
             crt_content = final_crt_path.read_text(encoding="utf-8")
             pem_bundle = (
                 f"# jdu-spat.cz Client PEM Bundle (Private Key + Certificate)\n"
-                f"# Uživatelské jméno: {full_name}\n"
+                f"# Uživatelské jméno (CN): {common_name}\n"
+                f"# Původní jméno: {first_name} {last_name}\n"
                 f"# Email: {email}\n"
                 f"# Sériové číslo: {serial}\n"
                 f"# Vystaveno: {valid_from} do {valid_to}\n\n"
@@ -336,13 +352,18 @@ authorityKeyIdentifier=keyid:always
             )
             final_bundle_path.write_text(pem_bundle, encoding="utf-8")
 
-            # 6. Uložení metadat do metadata.json
+            # 6. Vytvoření výchozího PKCS#12 (.p12) balíčku pro Firefox a webové prohlížeče
+            self.generate_pkcs12(serial, password="")
+
+            # 7. Uložení metadat do metadata.json
             metadata = self._load_metadata()
+            bundle_filename = f"{slugify_to_ascii(first_name)}_{slugify_to_ascii(last_name)}_{serial}.pem"
+            p12_filename = f"{slugify_to_ascii(first_name)}_{slugify_to_ascii(last_name)}_{serial}.p12"
             cert_meta = {
                 "serial": serial,
                 "first_name": first_name,
                 "last_name": last_name,
-                "common_name": full_name,
+                "common_name": common_name,
                 "email": email,
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "valid_from": valid_from,
@@ -350,7 +371,8 @@ authorityKeyIdentifier=keyid:always
                 "status": "VALID",
                 "revoked_at": None,
                 "revocation_reason": None,
-                "bundle_filename": f"{slugify_to_ascii(first_name)}_{slugify_to_ascii(last_name)}_{serial}.pem",
+                "bundle_filename": bundle_filename,
+                "p12_filename": p12_filename,
             }
             metadata[serial] = cert_meta
             self._save_metadata(metadata)
@@ -370,6 +392,53 @@ authorityKeyIdentifier=keyid:always
                         f.unlink()
                     except Exception:
                         pass
+
+    def generate_pkcs12(self, serial: str, password: str = "") -> bytes:
+        """
+        Vygeneruje PKCS#12 (.p12) archiv pro Firefox a další prohlížeče.
+        Obsahuje klientský privátní klíč, certifikát a řetězec kořenové CA.
+        """
+        serial = serial.strip().lower()
+        key_path = self.keys_dir / f"{serial}.key"
+        crt_path = self.certs_dir / f"{serial}.crt"
+        if not key_path.exists() or not crt_path.exists():
+            raise FileNotFoundError(f"Klíč nebo certifikát pro sériové číslo {serial} nebyl nalezen.")
+
+        metadata = self._load_metadata()
+        cert_meta = metadata.get(serial, {})
+        common_name = cert_meta.get("common_name", serial)
+        friendly_name = f"{common_name} (jdu-spat.cz)"
+
+        p12_temp = self.p12_dir / f"{serial}_temp.p12"
+        passout_arg = f"pass:{password}" if password else "pass:"
+
+        try:
+            cmd = [
+                "openssl", "pkcs12", "-export",
+                "-inkey", str(key_path),
+                "-in", str(crt_path),
+                "-certfile", str(self.ca_crt_path),
+                "-name", friendly_name,
+                "-out", str(p12_temp),
+                "-passout", passout_arg,
+            ]
+            self._run_cmd(cmd)
+            p12_bytes = p12_temp.read_bytes()
+
+            # Pokud je heslo prázdné (výchozí), uložíme jako stálý soubor {serial}.p12
+            if not password:
+                default_p12 = self.p12_dir / f"{serial}.p12"
+                p12_temp.replace(default_p12)
+            else:
+                p12_temp.unlink(missing_ok=True)
+
+            return p12_bytes
+        finally:
+            if p12_temp.exists():
+                try:
+                    p12_temp.unlink()
+                except Exception:
+                    pass
 
     def revoke_certificate(self, serial: str, reason: str = "unspecified") -> Dict[str, Any]:
         """
@@ -489,6 +558,8 @@ authorityKeyIdentifier=keyid:always
         bundle_path = self.bundles_dir / f"{serial}.pem"
         crt_path = self.certs_dir / f"{serial}.crt"
         key_path = self.keys_dir / f"{serial}.key"
+        p12_path = self.p12_dir / f"{serial}.p12"
+        p12_filename = cert.get("p12_filename") or f"{serial}.p12"
 
         pem_content = bundle_path.read_text(encoding="utf-8") if bundle_path.exists() else ""
         crt_content = crt_path.read_text(encoding="utf-8") if crt_path.exists() else ""
@@ -502,4 +573,7 @@ authorityKeyIdentifier=keyid:always
             "bundle_path": str(bundle_path),
             "crt_path": str(crt_path),
             "key_path": str(key_path),
+            "p12_path": str(p12_path),
+            "p12_filename": p12_filename,
+            "p12_exists": p12_path.exists(),
         }
