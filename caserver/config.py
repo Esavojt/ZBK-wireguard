@@ -1,8 +1,12 @@
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# Automatické načtení souboru .env, pokud existuje
+load_dotenv(BASE_DIR / ".env")
 
 class Settings(BaseModel):
     # Admin authentication
