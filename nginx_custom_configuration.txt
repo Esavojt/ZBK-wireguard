@@ -1,12 +1,21 @@
+ssl_stapling on;
+ssl_stapling_verify on;
+resolver 10.10.0.50 valid=10s;
+resolver_timeout 5s;
+ssl_ocsp on;
+
 
 add_header X-Debug-Test "works" always;
 ssl_client_certificate /data/custom_ssl/ca.cer;
 ssl_verify_client on;
+    keepalive_timeout 0;
 
 # Informace o klientském certifikátu
 location / {
     # Směrování na vaše Python API (IP a port vašeho backendu)
-    proxy_pass http://10..0.22:6000;
+    proxy_pass http://10.10.0.55:8000;
+    
+
 
     # Předání mTLS certifikačních hlaviček z Nginxu do HTTP
     proxy_set_header x-client-cert-cn        $ssl_client_s_dn;

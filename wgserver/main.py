@@ -3,13 +3,12 @@ import json
 import os
 import subprocess
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from filelock import FileLock
 from contextlib import asynccontextmanager
-
-app = FastAPI(title="WireGuard PKI Management API & Web")
+from pydantic import BaseModel
 
 # --- KONFIGURACE Z PROMĚNNÝCH PROSTŘEDÍ ---
 DB_PATH = os.getenv("DB_PATH", "db.json")
@@ -22,13 +21,37 @@ WG_ALLOWED_IPS = os.getenv("WG_ALLOWED_IPS", "0.0.0.0/0, ::/0")
 IP_NETWORK_PREFIX = os.getenv("IP_NETWORK_PREFIX", "10.99.0.")
 
 PROXY_SECRET = os.getenv("PROXY_SECRET", None)
+VPN_WEBHOOK_SECRET = os.getenv("VPN_WEBHOOK_SECRET", None)
 
 if not os.path.exists(DB_PATH):
     with open(DB_PATH, "w", encoding="utf-8") as f:
         json.dump({"peers": []}, f, indent=2)
 
 
+# --- PYDANTIC MODELY ---
+
+class RevokeWebhookPayload(BaseModel):
+    serial_number: Optional[str] = None
+    serial: Optional[str] = None
+    status: Optional[str] = None
+    revoked_at: Optional[str] = None
+    ca: Optional[str] = None
+
+
 # --- POMOCNÉ FUNKCE ---
+
+def normalize_serial(serial: Optional[str]) -> str:
+    """
+    Normalizuje sériové číslo certifikátu pro bezpečné porovnání.
+    Odstraní mezery, dvojtečky, předpony '0x' a převede vše na malá písmena.
+    """
+    if not serial:
+        return ""
+    s = str(serial).strip().lower()
+    if s.startswith("0x"):
+        s = s[2:]
+    s = s.replace(":", "")
+    return s.lstrip("0") or "0"
 
 def get_authenticated_user_from_request(request: Request) -> dict:
     headers = request.headers
@@ -51,7 +74,6 @@ def get_authenticated_user_from_request(request: Request) -> dict:
             detail="Neplatný nebo chybějící klientský mTLS certifikát."
         )
 
-    # Pokus o vytažení emailu z DN certifikátu (např. emailAddress=jan@spat.cz nebo CN=jan@spat.cz)
     email = "Neznámý email"
     if "emailAddress=" in x_client_cert_cn:
         for part in x_client_cert_cn.split(","):
@@ -111,32 +133,43 @@ def run_cmd(cmd: list):
     if res.returncode != 0:
         raise Exception(f"Systémový příkaz selhal: {res.stderr.strip()}")
 
-
-
-
 def sync_db_peers_to_wireguard():
-    """Při startu API načte peery z db.json a vloží je do systémového WireGuardu."""
+    """
+    Při startu API vyčistí všechny stávající peery z rozhraní WG_INTERFACE 
+    a následně načte a vloží platné peery z db.json.
+    """
     try:
+        # 1. Vyčištění rozhraní WireGuard
+        existing_peers_raw = subprocess.check_output(
+            ["sudo", "wg", "show", WG_INTERFACE, "peers"]
+        ).decode("utf-8").strip()
+
+        if existing_peers_raw:
+            existing_peers = existing_peers_raw.split()
+            for pub_key in existing_peers:
+                run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", pub_key, "remove"])
+            print(f"[STARTUP] Vyčištěno {len(existing_peers)} starých peerů z rozhraní {WG_INTERFACE}.")
+
+        # 2. Obnova peerů z db.json
         db = load_db()
-        for peer in db.get("peers", []):
+        peers = db.get("peers", [])
+        for peer in peers:
             pub_key = peer.get("wgPublicKey")
             ip = peer.get("ip")
             if pub_key and ip:
-                # Znovu zaregistruje peer do rozhraní wg0
                 run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", pub_key, "allowed-ips", f"{ip}/32"])
-        print(f"[STARTUP] Úspěšně načteno a obnoveno {len(db.get('peers', []))} peerů z db.json.")
+        print(f"[STARTUP] Úspěšně načteno a obnoveno {len(peers)} peerů z db.json.")
     except Exception as e:
         print(f"[STARTUP CHYBA] Obnova peerů z DB selhala: {e}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Kód spuštěný při startu aplikace
     sync_db_peers_to_wireguard()
     yield
-    # Kód spuštěný při vypínání aplikace (volitelné)
 
-# Propojení lifespan s FastAPI
 app = FastAPI(title="WireGuard PKI Management API & Web", lifespan=lifespan)
+
+
 # --- WEBOVÉ ROZHRANÍ (DEFAULT DASHBOARD /) ---
 
 @app.get("/", response_class=HTMLResponse)
@@ -153,7 +186,6 @@ def index_page():
     <body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-8 font-sans">
         <div class="max-w-4xl mx-auto space-y-6">
             
-            <!-- Velká Hlavička Webu -->
             <div class="bg-slate-800 border border-slate-700 rounded-xl p-6 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
                     <h1 class="text-3xl font-black tracking-wider text-emerald-400 uppercase">
@@ -162,7 +194,6 @@ def index_page():
                     <p class="text-xs text-slate-400 mt-1 uppercase tracking-widest font-semibold">WireGuard Peer Management Portal</p>
                 </div>
                 
-                <!-- Uživatel & Email z API -->
                 <div class="bg-slate-900/80 border border-slate-700/80 px-4 py-2.5 rounded-lg text-right w-full md:w-auto">
                     <div class="flex items-center justify-end gap-2">
                         <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -172,7 +203,6 @@ def index_page():
                 </div>
             </div>
 
-            <!-- Karta certifikátu -->
             <div class="bg-slate-800 rounded-lg p-5 border border-slate-700 shadow-lg">
                 <h2 class="text-lg font-semibold text-slate-200 mb-3 flex items-center gap-2">
                     <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
@@ -183,7 +213,6 @@ def index_page():
                 </div>
             </div>
 
-            <!-- Akce & Vytvoření -->
             <div class="bg-slate-800 rounded-lg p-5 border border-slate-700 shadow-lg">
                 <div class="flex justify-between items-center mb-4">
                     <h2 class="text-lg font-semibold text-slate-200">Moje WireGuard Peery</h2>
@@ -192,13 +221,11 @@ def index_page():
                     </button>
                 </div>
 
-                <!-- Výpis peerů -->
                 <div id="peersList" class="space-y-3">
                     <div class="text-slate-400 text-sm">Načítání peerů...</div>
                 </div>
             </div>
 
-            <!-- Modal / Zobrazení vygenerované konfigurace -->
             <div id="configModal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
                 <div class="bg-slate-800 border border-slate-700 rounded-lg max-w-xl w-full p-6 space-y-4 shadow-2xl">
                     <h3 class="text-lg font-bold text-emerald-400">Nová konfigurace vytvořena</h3>
@@ -213,7 +240,6 @@ def index_page():
         </div>
 
         <script>
-            // Nacitani informaci o me (certifikatu)
             async function loadMe() {
                 try {
                     const res = await fetch('/me');
@@ -235,7 +261,6 @@ def index_page():
                 }
             }
 
-            // Nacitani peeru
             async function loadPeers() {
                 try {
                     const res = await fetch('/showpeer');
@@ -255,6 +280,7 @@ def index_page():
                                     <span class="text-xs text-slate-500">(${new Date(p.createdAt).toLocaleString()})</span>
                                 </div>
                                 <div class="text-xs text-slate-400 truncate max-w-md">Public Key: ${p.wgPublicKey}</div>
+                                <div class="text-xs text-slate-500">Cert Serial: ${p.certSerial || '-'}</div>
                             </div>
                             <button onclick="deletePeer('${p.wgPublicKey}')" class="bg-red-950/60 hover:bg-red-900 text-red-300 border border-red-800/50 px-3 py-1.5 rounded text-xs transition">
                                 Smazat
@@ -266,7 +292,6 @@ def index_page():
                 }
             }
 
-            // Pridani peeru
             async function addPeer() {
                 try {
                     const res = await fetch('/addpeer');
@@ -283,7 +308,6 @@ def index_page():
                 }
             }
 
-            // Smazani peeru
             async function deletePeer(wgKey) {
                 if (!confirm("Opravdu chcete smazat tento peer?")) return;
                 try {
@@ -303,7 +327,6 @@ def index_page():
                 document.getElementById('configModal').classList.add('hidden');
             }
 
-            // Inicializace
             loadMe();
             loadPeers();
         </script>
@@ -354,7 +377,7 @@ PersistentKeepalive = 25"""
         new_peer = {
             "id": str(int(datetime.now().timestamp() * 1000)),
             "username": user["username"],
-            "certId": user["certId"],
+            "certSerial": user["certId"],
             "certValidTo": user["validTo"],
             "wgPublicKey": pub_key,
             "ip": peer_ip,
@@ -415,3 +438,59 @@ def delete_peer(request: Request, wgPublicKey: str):
             "certDetails": user["certDetails"],
             "message": f"Peer {wgPublicKey} byl úspěšně smazán."
         }
+
+
+# --- CA REVOCATION WEBHOOK ENDPOINT ---
+
+@app.post("/api/revoke-webhook")
+async def revoke_webhook(payload: RevokeWebhookPayload, request: Request):
+    """
+    Webhook endpoint pro přispívající notifikace z CA o revokaci.
+    Odstraní nalezené peery z rozhraní WireGuardu i z DB.
+    """
+    incoming_secret = request.headers.get("x-webhook-secret")
+    expected_secret = VPN_WEBHOOK_SECRET or PROXY_SECRET
+    if expected_secret and incoming_secret != expected_secret:
+        raise HTTPException(
+            status_code=403, 
+            detail="Neautorizovaný webhook: Neplatný secret."
+        )
+
+    raw_target_serial = payload.serial_number or payload.serial
+    if not raw_target_serial:
+        raise HTTPException(
+            status_code=400, 
+            detail="Chybí sériové číslo certifikátu (serial nebo serial_number)."
+        )
+
+    target_serial = normalize_serial(raw_target_serial)
+    deleted_pubkeys = []
+
+    with FileLock(LOCK_PATH):
+        db = load_db()
+        peers = db.get("peers", [])
+
+        peers_to_remove = [p for p in peers if normalize_serial(p.get("certSerial")) == target_serial]
+
+        for p in peers_to_remove:
+            pub_key = p.get("wgPublicKey")
+            if pub_key:
+                try:
+                    run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", pub_key, "remove"])
+                    deleted_pubkeys.append(pub_key)
+                except Exception as e:
+                    print(f"Chyba při odebírání WG peeru {pub_key}: {e}")
+
+        if peers_to_remove:
+            db["peers"] = [p for p in peers if normalize_serial(p.get("certSerial")) != target_serial]
+            save_db_atomically(db)
+
+    print(f"[WEBHOOK REVOCATION] Revokován certifikát serial={raw_target_serial} (norm: {target_serial}). Odstraněno peerů: {len(deleted_pubkeys)}.")
+
+    return {
+        "success": True,
+        "serial": raw_target_serial,
+        "normalized_serial": target_serial,
+        "removed_peers_count": len(deleted_pubkeys),
+        "removed_peers": deleted_pubkeys
+    }
