@@ -1,0 +1,2174 @@
+<!DOCTYPE html>
+<html lang="cs" class="dark scroll-smooth">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pokročilá konfigurace VPN pomocí WireGuard | Dokumentace projektu jdu-spat.cz</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        cyber: {
+                            950: '#050811',
+                            900: '#0a0f1e',
+                            800: '#111827',
+                            700: '#1e293b',
+                            cyan: '#06b6d4',
+                            emerald: '#10b981',
+                            violet: '#8b5cf6',
+                            rose: '#f43f5e',
+                            amber: '#f59e0b'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Jemná kyberbezpečnostní mřížka na pozadí */
+        .bg-cyber-grid {
+            background-size: 36px 36px;
+            background-image: 
+                linear-gradient(to right, rgba(6, 182, 212, 0.05) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(6, 182, 212, 0.05) 1px, transparent 1px);
+        }
+        
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0a0f1e;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #1e293b;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #06b6d4;
+        }
+
+        /* Animace pulzování paketů v SVG */
+        @keyframes dashFlow {
+            to {
+                stroke-dashoffset: -24;
+            }
+        }
+        .animate-flow {
+            stroke-dasharray: 6 6;
+            animation: dashFlow 1s linear infinite;
+        }
+
+        /* Prezentační režim */
+        body.presentation-active {
+            overflow: hidden;
+        }
+        .slide-enter {
+            animation: slideFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes slideFadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(12px) scale(0.99);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+
+        /* Stylování SVG diagramů pro světlé/tmavé čitelné pozadí uvnitř kontejneru */
+        .diagram-wrapper svg {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+    </style>
+</head>
+<body class="bg-cyber-950 text-slate-200 font-sans bg-cyber-grid antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+
+    <!-- ===================================================================== -->
+    <!-- HORNÍ NAVIGAČNÍ LIŠTA (Sdílená)                                       -->
+    <!-- ===================================================================== -->
+    <header id="main-navbar" class="sticky top-0 z-40 bg-cyber-950/85 backdrop-blur-md border-b border-slate-800/80">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+            <!-- Logo a název -->
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                    <svg class="w-5 h-5 text-cyber-950" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/>
+                    </svg>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-bold text-white tracking-tight text-sm sm:text-base">Pokročilá konfigurace VPN pomocí WireGuard</span>
+                        <span class="hidden sm:inline-block text-[11px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">jdu-spat.cz</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 hidden md:block">Projekt ZBK • Jurásek Štěpán, Otahal Vojtěch</p>
+                </div>
+            </div>
+
+            <!-- Akční tlačítka vpravo -->
+            <div class="flex items-center gap-2 sm:gap-3">
+                <a href="#video-ukazka" class="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-cyan-400 border border-cyan-500/30 transition">
+                    <span>▶ Video ukázka</span>
+                </a>
+
+                <a href="#simulator" class="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 hover:bg-slate-700 text-emerald-400 border border-emerald-500/30 transition">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    Živý simulátor
+                </a>
+
+                <button id="toggle-presentation-btn" onclick="togglePresentationMode()" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-gradient-to-r from-cyan-500 to-violet-600 hover:from-cyan-400 hover:to-violet-500 text-white shadow-lg shadow-cyan-500/20 transition transform active:scale-95 cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3v11.25A2.25 2.25 0 006 16.5h2.25M3.75 3h-1.5m1.5 0h16.5m0 0h1.5m-1.5 0v11.25A2.25 2.25 0 0118 16.5h-2.25m-7.5 0h7.5m-7.5 0l-1 3m8.5-3l1 3m0 0l.5 1.5m-.5-1.5h-9.5m0 0l-.5 1.5"/>
+                    </svg>
+                    <span>Prezentační režim</span>
+                    <kbd class="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-black/30 rounded border border-white/20">P</kbd>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- REŽIM 1: TECHNICKÁ DOKUMENTACE                                        -->
+    <!-- ===================================================================== -->
+    <div id="documentation-view" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div class="flex flex-col lg:flex-row gap-8">
+            
+            <!-- Postranní navigace (TOC Sidebar) -->
+            <aside class="lg:w-64 shrink-0">
+                <div class="sticky top-24 space-y-6">
+                    <div class="p-4 rounded-xl bg-cyber-900/90 border border-slate-800/90 backdrop-blur-sm">
+                        <h3 class="text-xs font-mono uppercase tracking-wider text-slate-400 mb-3 font-semibold">Obsah dokumentace</h3>
+                        <nav class="space-y-1 text-sm" id="toc-nav">
+                            <a href="#uvod" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">1. Úvod & Co je WireGuard</a>
+                            <a href="#topologie" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">2. Topologie 1:1 vs. N:1</a>
+                            <a href="#ekosystem" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">3. Hotové nástroje vs. Naše řešení</a>
+                            <a href="#architektura" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">4. Architektura jdu-spat.cz</a>
+                            <a href="#diagramy" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">5. Procesní diagramy (SVG)</a>
+                            <a href="#komponenty" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">6. Dokumentace aplikací</a>
+                            <a href="#konfigurace-api" class="block px-3 py-2 rounded-lg text-slate-300 hover:text-cyan-400 hover:bg-slate-800/60 transition">7. Nginx, Webhook & REST API</a>
+                            <a href="#iperf-testovani" class="block px-3 py-2 rounded-lg text-amber-400 font-medium hover:bg-amber-500/10 transition">8. Výkonnostní testování (iperf3)</a>
+                            <a href="#simulator" class="block px-3 py-2 rounded-lg text-emerald-400 font-medium hover:bg-emerald-500/10 transition">9. Interaktivní simulátor</a>
+                            <a href="#video-ukazka" class="block px-3 py-2 rounded-lg text-cyan-400 font-medium hover:bg-cyan-500/10 transition">10. Praktická video ukázka</a>
+                        </nav>
+                    </div>
+
+                    <!-- Rychlé metriky projektu -->
+                    <div class="p-4 rounded-xl bg-gradient-to-b from-slate-900 to-cyber-900 border border-slate-800 text-xs space-y-3">
+                        <div class="font-mono text-slate-400 uppercase tracking-wider font-semibold">Technologický Stack</div>
+                        <div class="flex flex-wrap gap-1.5">
+                            <span class="px-2 py-1 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 font-mono">WireGuard</span>
+                            <span class="px-2 py-1 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 font-mono">FastAPI</span>
+                            <span class="px-2 py-1 rounded bg-violet-500/10 text-violet-300 border border-violet-500/20 font-mono">OpenSSL PKI</span>
+                            <span class="px-2 py-1 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-mono">Nginx mTLS</span>
+                            <span class="px-2 py-1 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono">iperf3</span>
+                            <span class="px-2 py-1 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono">RFC 5280 CRL</span>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Hlavní obsah dokumentace -->
+            <main class="flex-1 min-w-0 space-y-16 pb-20">
+
+                <!-- HERO SEKCE -->
+                <section id="uvod" class="relative overflow-hidden rounded-2xl bg-gradient-to-br from-cyber-900 via-slate-900 to-cyber-950 border border-slate-800 p-6 sm:p-10 shadow-2xl">
+                    <div class="absolute -top-24 -right-24 w-72 h-72 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
+                    <div class="absolute -bottom-24 -left-24 w-72 h-72 bg-violet-500/10 rounded-full blur-3xl pointer-events-none"></div>
+                    
+                    <div class="relative z-10 space-y-6">
+                        <div class="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-mono">
+                            <span>PROJEKT ZBK</span>
+                            <span>•</span>
+                            <span>AUTOŘI: JURÁSEK ŠTĚPÁN, OTAHAL VOJTĚCH</span>
+                            <span>•</span>
+                            <span>JDU-SPAT.CZ</span>
+                        </div>
+                        
+                        <h1 class="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight">
+                            Pokročilá konfigurace VPN pomocí <span class="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-emerald-400">WireGuard</span>
+                        </h1>
+                        
+                        <p class="text-slate-300 text-base sm:text-lg max-w-3xl leading-relaxed">
+                            Popis aplikace, tvorba testbedu, implementace scénářů <strong class="text-white font-mono">1:1</strong> a <strong class="text-white font-mono">N:1</strong> a propojení vlastní Certifikační Autority (<code class="text-cyan-300">ca.jdu-spat.cz</code>) s VPN portálem (<code class="text-emerald-300">vpn.jdu-spat.cz</code>) – od vydání klientského certifikátu přes mTLS autentizaci až po okamžité odpojení uživatele skrze revokační webhook.
+                        </p>
+
+                        <!-- Co je WireGuard - 4 karty -->
+                        <div class="pt-4">
+                            <h2 class="text-lg font-bold text-white mb-4 flex items-center gap-2">
+                                <span class="w-2 h-6 rounded bg-cyan-500"></span>
+                                Co je WireGuard a proč jsme jej zvolili?
+                            </h2>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div class="p-4 rounded-xl bg-cyber-950/70 border border-slate-800/90 hover:border-cyan-500/40 transition">
+                                    <div class="text-cyan-400 font-mono text-xs mb-1">01 // KERNEL SPACE</div>
+                                    <h3 class="font-semibold text-white mb-1">Běh přímo v jádře Linuxu</h3>
+                                    <p class="text-sm text-slate-400">Na rozdíl od OpenVPN (který běží v user-space a vyžaduje nákladné přepínání kontextu) je WireGuard součástí linuxového jádra od verze 5.6. Dosahuje násobně vyšší propustnosti a minimální latence.</p>
+                                </div>
+                                <div class="p-4 rounded-xl bg-cyber-950/70 border border-slate-800/90 hover:border-emerald-500/40 transition">
+                                    <div class="text-emerald-400 font-mono text-xs mb-1">02 // MODERNÍ KRYPTOGRAFIE</div>
+                                    <h3 class="font-semibold text-white mb-1">Pevně daná kryptografická sada</h3>
+                                    <p class="text-sm text-slate-400">Žádné vyjednávání zastaralých šifer (Cipher Agility). Používá výhradně <strong>Curve25519</strong> (ECDH), <strong>ChaCha20-Poly1305</strong> (AEAD šifrování), <strong>BLAKE2s</strong> (hashování) a <strong>SipHash24</strong>.</p>
+                                </div>
+                                <div class="p-4 rounded-xl bg-cyber-950/70 border border-slate-800/90 hover:border-violet-500/40 transition">
+                                    <div class="text-violet-400 font-mono text-xs mb-1">03 // MINIMALISMUS & AUDIT</div>
+                                    <h3 class="font-semibold text-white mb-1">Pouhých ~4 000 řádků kódu</h3>
+                                    <p class="text-sm text-slate-400">Zatímco OpenVPN nebo IPsec mají stovky tisíc řádků kódu, WireGuard má ~4 000 řádků. To radikálně zmenšuje útočnou plochu (attack surface) a umožňuje snadný bezpečnostní audit.</p>
+                                </div>
+                                <div class="p-4 rounded-xl bg-cyber-950/70 border border-slate-800/90 hover:border-amber-500/40 transition">
+                                    <div class="text-amber-400 font-mono text-xs mb-1">04 // CRYPTOKEY ROUTING & STEALTH</div>
+                                    <h3 class="font-semibold text-white mb-1">Bezstavový UDP protokol</h3>
+                                    <p class="text-sm text-slate-400">Komunikuje přes UDP (port 51820). Neautentizované pakety tiše zahazuje (neodpovídá na skenování portů) a váže povolené IP adresy (<code class="text-slate-300">AllowedIPs</code>) přímo na veřejný klíč peeru.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 2: TOPOLOGIE 1:1 VS N:1 -->
+                <section id="topologie" class="space-y-6">
+                    <div>
+                        <span class="text-xs font-mono text-cyan-400 uppercase tracking-wider">Síťová architektura a testbed</span>
+                        <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Topologie spojení: 1:1 vs. N:1</h2>
+                        <p class="text-slate-400 mt-2 text-sm sm:text-base">
+                            WireGuard nerozlišuje striktně mezi „klientem“ a „serverem“ – každý uzel je tzv. <strong>Peer</strong> definovaný svým veřejným klíčem a seznamem povolených IP adres. Způsob propojení však určuje výslednou topologii sítě:
+                        </p>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <!-- Karta 1:1 -->
+                        <div class="rounded-2xl bg-cyber-900 border border-slate-800 p-6 flex flex-col justify-between space-y-5">
+                            <div>
+                                <div class="flex items-center justify-between mb-3">
+                                    <span class="px-2.5 py-1 rounded-md bg-cyan-500/10 text-cyan-400 font-mono text-xs font-semibold border border-cyan-500/20">TOPOLOGIE 1:1</span>
+                                    <span class="text-xs text-slate-400 font-mono">Point-to-Point / Site-to-Site</span>
+                                </div>
+                                <h3 class="text-xl font-bold text-white mb-2">Přímé propojení dvou uzlů (1:1)</h3>
+                                <p class="text-sm text-slate-300 leading-relaxed mb-4">
+                                    Nejjednodušší forma tunelu, kdy jsou propojeny přesně dva body – například dvě firemní pobočky (Site-to-Site) nebo dva servery v našem testbedu (<code class="text-cyan-300">10.98.0.1</code> a <code class="text-cyan-300">10.98.0.2</code>). Oba uzly mají v konfiguraci definován pouze jeden protější peer.
+                                </p>
+                                <ul class="text-xs text-slate-400 space-y-1.5 mb-4">
+                                    <li class="flex items-center gap-2"><span class="text-cyan-400">▸</span> Minimální režie a přímé směrování bez prostředníka</li>
+                                    <li class="flex items-center gap-2"><span class="text-cyan-400">▸</span> Ideální pro propojení poboček nebo replikaci záloh</li>
+                                    <li class="flex items-center gap-2"><span class="text-cyan-400">▸</span> Neškáluje pro desítky zaměstnanců (nutnost spravovat N×(N-1)/2 klíčů)</li>
+                                </ul>
+                            </div>
+
+                            <!-- SVG schéma 1:1 -->
+                            <div class="p-4 rounded-xl bg-cyber-950 border border-slate-800/80">
+                                <svg viewBox="0 0 420 130" class="w-full h-auto">
+                                    <!-- Uzel A -->
+                                    <rect x="15" y="25" width="120" height="80" rx="10" fill="#0f172a" stroke="#06b6d4" stroke-width="2"/>
+                                    <text x="75" y="55" fill="#f8fafc" font-size="13" font-weight="bold" text-anchor="middle" font-family="Inter, sans-serif">Peer A (Pobočka)</text>
+                                    <text x="75" y="75" fill="#06b6d4" font-size="11" text-anchor="middle" font-family="JetBrains Mono, monospace">10.98.0.1/32</text>
+                                    <text x="75" y="92" fill="#64748b" font-size="9" text-anchor="middle" font-family="JetBrains Mono, monospace">PubKey: A8f9...</text>
+
+                                    <!-- Tunel -->
+                                    <line x1="135" y1="65" x2="285" y2="65" stroke="#06b6d4" stroke-width="3" class="animate-flow"/>
+                                    <rect x="165" y="42" width="90" height="20" rx="4" fill="#083344" stroke="#06b6d4" stroke-width="1"/>
+                                    <text x="210" y="55" fill="#22d3ee" font-size="10" font-weight="bold" text-anchor="middle" font-family="JetBrains Mono, monospace">UDP :51820</text>
+                                    <text x="210" y="82" fill="#94a3b8" font-size="10" text-anchor="middle" font-family="Inter, sans-serif">Šifrovaný 1:1 tunel</text>
+
+                                    <!-- Uzel B -->
+                                    <rect x="285" y="25" width="120" height="80" rx="10" fill="#0f172a" stroke="#10b981" stroke-width="2"/>
+                                    <text x="345" y="55" fill="#f8fafc" font-size="13" font-weight="bold" text-anchor="middle" font-family="Inter, sans-serif">Peer B (Centrála)</text>
+                                    <text x="345" y="75" fill="#10b981" font-size="11" text-anchor="middle" font-family="JetBrains Mono, monospace">10.98.0.2/32</text>
+                                    <text x="345" y="92" fill="#64748b" font-size="9" text-anchor="middle" font-family="JetBrains Mono, monospace">PubKey: K3x1...</text>
+                                </svg>
+                            </div>
+                        </div>
+
+                        <!-- Karta N:1 -->
+                        <div class="rounded-2xl bg-cyber-900 border border-emerald-500/30 p-6 flex flex-col justify-between space-y-5 relative overflow-hidden">
+                            <div class="absolute top-0 right-0 px-3 py-1 bg-emerald-500/20 text-emerald-300 text-[10px] font-mono rounded-bl-lg border-b border-l border-emerald-500/30">
+                                POUŽITO V NAŠEM PROJEKTU
+                            </div>
+                            <div>
+                                <div class="flex items-center justify-between mb-3">
+                                    <span class="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 font-mono text-xs font-semibold border border-emerald-500/20">TOPOLOGIE N:1</span>
+                                    <span class="text-xs text-slate-400 font-mono">Hub-and-Spoke / Road Warrior</span>
+                                </div>
+                                <h3 class="text-xl font-bold text-white mb-2">Centrální server a více klientů (N:1)</h3>
+                                <p class="text-sm text-slate-300 leading-relaxed mb-4">
+                                    Architektura <strong>Hub-and-Spoke</strong>, kde centrální VPN brána (<code class="text-emerald-300">vpn.jdu-spat.cz</code>) vystupuje jako uzel <em>Hub</em> s veřejnou IP adresou a připojuje se k ní <em>N</em> zaměstnanců (<em>Spokes</em>) z domova či cest. Server směruje provoz do firemního intranetu (<code class="text-cyan-300">10.88.0.0/24</code>).
+                                </p>
+                                <ul class="text-xs text-slate-400 space-y-1.5 mb-4">
+                                    <li class="flex items-center gap-2"><span class="text-emerald-400">▸</span> Každý klient zná pouze veřejný klíč centrálního VPN serveru</li>
+                                    <li class="flex items-center gap-2"><span class="text-emerald-400">▸</span> Centrální správa přístupů, IP adres a okamžitá revokace jednoho klienta</li>
+                                    <li class="flex items-center gap-2"><span class="text-emerald-400">▸</span> Klienti mohou být za NATem (mobilní data, domácí Wi-Fi)</li>
+                                </ul>
+                            </div>
+
+                            <!-- SVG schéma N:1 -->
+                            <div class="p-4 rounded-xl bg-cyber-950 border border-slate-800/80">
+                                <svg viewBox="0 0 420 155" class="w-full h-auto">
+                                    <!-- Klienti vlevo -->
+                                    <rect x="10" y="8" width="115" height="38" rx="7" fill="#0f172a" stroke="#8b5cf6" stroke-width="1.5"/>
+                                    <text x="67" y="25" fill="#f8fafc" font-size="10" font-weight="bold" text-anchor="middle" font-family="Inter">Klient 1 (Notebook)</text>
+                                    <text x="67" y="38" fill="#a78bfa" font-size="9" text-anchor="middle" font-family="JetBrains Mono">10.98.0.2/32</text>
+
+                                    <rect x="10" y="58" width="115" height="38" rx="7" fill="#0f172a" stroke="#8b5cf6" stroke-width="1.5"/>
+                                    <text x="67" y="75" fill="#f8fafc" font-size="10" font-weight="bold" text-anchor="middle" font-family="Inter">Klient 2 (Mobil)</text>
+                                    <text x="67" y="88" fill="#a78bfa" font-size="9" text-anchor="middle" font-family="JetBrains Mono">10.98.0.3/32</text>
+
+                                    <rect x="10" y="108" width="115" height="38" rx="7" fill="#0f172a" stroke="#8b5cf6" stroke-width="1.5"/>
+                                    <text x="67" y="125" fill="#f8fafc" font-size="10" font-weight="bold" text-anchor="middle" font-family="Inter">Klient N (Karlík)</text>
+                                    <text x="67" y="138" fill="#a78bfa" font-size="9" text-anchor="middle" font-family="JetBrains Mono">10.98.0.6/32</text>
+
+                                    <!-- Spojení na Hub -->
+                                    <line x1="125" y1="27" x2="185" y2="68" stroke="#8b5cf6" stroke-width="2" class="animate-flow"/>
+                                    <line x1="125" y1="77" x2="185" y2="77" stroke="#8b5cf6" stroke-width="2" class="animate-flow"/>
+                                    <line x1="125" y1="127" x2="185" y2="86" stroke="#8b5cf6" stroke-width="2" class="animate-flow"/>
+
+                                    <!-- Hub VPN Server -->
+                                    <rect x="185" y="42" width="115" height="70" rx="10" fill="#064e3b" stroke="#10b981" stroke-width="2"/>
+                                    <text x="242" y="68" fill="#ffffff" font-size="11" font-weight="bold" text-anchor="middle" font-family="Inter">VPN Server (Hub)</text>
+                                    <text x="242" y="83" fill="#6ee7b7" font-size="9.5" text-anchor="middle" font-family="JetBrains Mono">wg0: 10.98.0.1</text>
+                                    <text x="242" y="98" fill="#a7f3d0" font-size="8.5" text-anchor="middle" font-family="JetBrains Mono">vpn.jdu-spat.cz</text>
+
+                                    <!-- Spojení do Intranetu -->
+                                    <line x1="300" y1="77" x2="332" y2="77" stroke="#06b6d4" stroke-width="2.5"/>
+                                    <polygon points="332,73 340,77 332,81" fill="#06b6d4"/>
+
+                                    <!-- Intranet -->
+                                    <rect x="340" y="47" width="70" height="60" rx="8" fill="#0f172a" stroke="#06b6d4" stroke-width="1.5" stroke-dasharray="4 2"/>
+                                    <text x="375" y="74" fill="#38bdf8" font-size="10" font-weight="bold" text-anchor="middle" font-family="Inter">Intranet</text>
+                                    <text x="375" y="88" fill="#94a3b8" font-size="8.5" text-anchor="middle" font-family="JetBrains Mono">10.88.0.0/24</text>
+                                </svg>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 3: EXISTUJÍCÍ HOTOVÉ PROJEKTY VS NAŠE ŘEŠENÍ -->
+                <section id="ekosystem" class="space-y-6">
+                    <div>
+                        <span class="text-xs font-mono text-violet-400 uppercase tracking-wider">Analýza existujících řešení</span>
+                        <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Existující projekty (wg-easy aj.) vs. Vlastní řešení</h2>
+                        <p class="text-slate-400 mt-2 text-sm sm:text-base">
+                            Pro správu WireGuardu existuje řada populárních open-source projektů. V rámci analýzy jsme zhodnotili jejich možnosti a identifikovali důvody, proč pro podnikové prostředí s vlastní PKI nestačí:
+                        </p>
+                    </div>
+
+                    <div class="overflow-x-auto rounded-2xl border border-slate-800 bg-cyber-900">
+                        <table class="w-full text-left border-collapse text-sm">
+                            <thead>
+                                <tr class="border-b border-slate-800 bg-slate-900/90 text-xs font-mono uppercase text-slate-400">
+                                    <th class="p-4">Projekt / Nástroj</th>
+                                    <th class="p-4">Charakteristika & Silné stránky</th>
+                                    <th class="p-4">Omezení pro náš scénář (PKI & mTLS)</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-800/80">
+                                <tr class="hover:bg-slate-800/30 transition">
+                                    <td class="p-4 font-semibold text-white whitespace-nowrap">
+                                        wg-easy
+                                        <span class="block text-[11px] font-mono text-slate-400 font-normal">Docker Web UI</span>
+                                    </td>
+                                    <td class="p-4 text-slate-300">Velmi populární, jednoduché webové rozhraní v Dockeru. Generuje konfigurace a QR kódy jedním kliknutím.</td>
+                                    <td class="p-4 text-slate-400">Chráněno pouze jedním sdíleným heslem. Nemá nativní podporu klientských certifikátů (mTLS) ani napojení na podnikovou CA a revokační seznamy (CRL).</td>
+                                </tr>
+                                <tr class="hover:bg-slate-800/30 transition">
+                                    <td class="p-4 font-semibold text-white whitespace-nowrap">
+                                        Tailscale / Headscale
+                                        <span class="block text-[11px] font-mono text-slate-400 font-normal">Mesh VPN + OIDC</span>
+                                    </td>
+                                    <td class="p-4 text-slate-300">Pokročilá mesh síť nad WireGuardem s NAT traversalem a napojením na OAuth2 / OIDC identity providery.</td>
+                                    <td class="p-4 text-slate-400">Vyžaduje vlastní proprietární klientskou aplikaci (nejde použít čistý standardní WireGuard klient) a spoléhá na OIDC místo X.509 klientských certifikátů.</td>
+                                </tr>
+                                <tr class="hover:bg-slate-800/30 transition">
+                                    <td class="p-4 font-semibold text-white whitespace-nowrap">
+                                        Firezone / Netmaker
+                                        <span class="block text-[11px] font-mono text-slate-400 font-normal">Enterprise Zero-Trust</span>
+                                    </td>
+                                    <td class="p-4 text-slate-300">Robustní platformy pro řízení přístupu a správu rozsáhlých sítí s granulárními politikami.</td>
+                                    <td class="p-4 text-slate-400">Vysoká komplexita nasazení a uzavřenější architektura bez přímého webhook napojení na vlastní lehkou OpenSSL CA autoritu.</td>
+                                </tr>
+                                <tr class="bg-emerald-500/5 hover:bg-emerald-500/10 transition">
+                                    <td class="p-4 font-bold text-emerald-400 whitespace-nowrap">
+                                        Naše řešení (jdu-spat.cz)
+                                        <span class="block text-[11px] font-mono text-emerald-300/80 font-normal">FastAPI + OpenSSL + mTLS</span>
+                                    </td>
+                                    <td class="p-4 text-slate-200">Kompatibilní se standardním WireGuard klientem. Autentizace pomocí X.509 certifikátů (mTLS) přes Nginx + CRL.</td>
+                                    <td class="p-4 text-emerald-300 font-medium">Plná automatizace životního cyklu: revokace certifikátu na CA okamžitě přes webhook smaže tunel z jádra (<code class="text-xs">wg set wg0 peer ... remove</code>).</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <!-- SEKCE 4: ARCHITEKTURA ŘEŠENÍ JDU-SPAT.CZ -->
+                <section id="architektura" class="space-y-6">
+                    <div>
+                        <span class="text-xs font-mono text-emerald-400 uppercase tracking-wider">Návrh systému</span>
+                        <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Architektura propojení PKI a WireGuardu</h2>
+                        <p class="text-slate-400 mt-2 text-sm sm:text-base">
+                            Celý systém je rozdělen do dvou samostatných mikroslužeb/serverů, které spolu komunikují pomocí standardů X.509 (CRL/OCSP) a zabezpečených REST API webhooků:
+                        </p>
+                    </div>
+
+                    <!-- Životní cyklus ve 4 krocích -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div class="p-5 rounded-2xl bg-cyber-900 border border-slate-800 relative">
+                            <div class="w-8 h-8 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30 font-mono font-bold flex items-center justify-center mb-3">1</div>
+                            <h3 class="font-bold text-white text-base mb-1.5">Vydání certifikátu (CA)</h3>
+                            <p class="text-xs text-slate-400 leading-relaxed">
+                                Admin na <code class="text-blue-300">ca.jdu-spat.cz</code> zadá jméno a příjmení uživatele. Backend odstraní diakritiku pro <code class="text-slate-300">CN</code>, podepíše certifikát přes OpenSSL a vyexportuje balíček <code class="text-slate-300">.p12</code> (pro prohlížeč) a <code class="text-slate-300">.pem</code>.
+                            </p>
+                        </div>
+
+                        <div class="p-5 rounded-2xl bg-cyber-900 border border-slate-800 relative">
+                            <div class="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-mono font-bold flex items-center justify-center mb-3">2</div>
+                            <h3 class="font-bold text-white text-base mb-1.5">mTLS Autentizace</h3>
+                            <p class="text-xs text-slate-400 leading-relaxed">
+                                Uživatel si nahraje certifikát do prohlížeče a přistoupí na <code class="text-emerald-300">vpn.jdu-spat.cz</code>. Nginx reverzní proxy ověří certifikát vůči Root CA a CRL seznamu a předá identitu (<code class="text-slate-300">CN</code>, <code class="text-slate-300">Serial</code>) do FastAPI.
+                            </p>
+                        </div>
+
+                        <div class="p-5 rounded-2xl bg-cyber-900 border border-slate-800 relative">
+                            <div class="w-8 h-8 rounded-lg bg-violet-500/20 text-violet-400 border border-violet-500/30 font-mono font-bold flex items-center justify-center mb-3">3</div>
+                            <h3 class="font-bold text-white text-base mb-1.5">Generování WG tunelu</h3>
+                            <p class="text-xs text-slate-400 leading-relaxed">
+                                Portál vygeneruje pár klíčů (<code class="text-slate-300">wg genkey</code>), přidělí volnou IP adresu z rozsahu, zapíše peer do <code class="text-slate-300">db.json</code> (chráněno <code class="text-slate-300">filelock</code>), aktivuje jej v rozhraní <code class="text-slate-300">wg0</code> a vrátí konfiguraci uživateli.
+                            </p>
+                        </div>
+
+                        <div class="p-5 rounded-2xl bg-cyber-900 border border-rose-500/30 relative">
+                            <div class="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-400 border border-rose-500/30 font-mono font-bold flex items-center justify-center mb-3">4</div>
+                            <h3 class="font-bold text-white text-base mb-1.5">Revokace & Webhook</h3>
+                            <p class="text-xs text-slate-400 leading-relaxed">
+                                Při revokaci certifikátu na CA se aktualizuje <code class="text-slate-300">crl.pem</code> a odešle se HTTP POST webhook (<code class="text-rose-300">/api/revoke-webhook</code>) se sériovým číslem. VPN portál okamžitě smaže tunel z <code class="text-slate-300">wg0</code> i <code class="text-slate-300">db.json</code>.
+                            </p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 5: PROCESNÍ DIAGRAMY (PŘEKRESLENÉ SVG Z PODKLADŮ) -->
+                <section id="diagramy" class="space-y-6">
+                    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                        <div>
+                            <span class="text-xs font-mono text-cyan-400 uppercase tracking-wider">Architektonická schémata</span>
+                            <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Sekvenční a procesní diagramy systému</h2>
+                            <p class="text-slate-400 mt-1 text-sm">
+                                Vektorové zpracování architektury komunikace mezi <code class="text-slate-200">CA.jdu-spat.cz</code>, <code class="text-slate-200">VPN.jdu-spat.cz</code> a firemním intranetem.
+                            </p>
+                        </div>
+
+                        <!-- Přepínač diagramů -->
+                        <div class="inline-flex rounded-xl bg-cyber-900 p-1 border border-slate-800 self-start">
+                            <button id="btn-diag-1" onclick="switchDiagram(1)" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-500 text-cyber-950 transition cursor-pointer">
+                                1. Vydání a připojení (Happy Path)
+                            </button>
+                            <button id="btn-diag-2" onclick="switchDiagram(2)" class="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer">
+                                2. Revokace a odpojení (Revocation)
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Kontejner pro SVG Diagramy -->
+                    <div class="rounded-2xl bg-white border-2 border-slate-700 shadow-2xl overflow-hidden">
+                        <div class="bg-slate-900 px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+                            <div class="flex items-center gap-2">
+                                <span class="w-3 h-3 rounded-full bg-rose-500"></span>
+                                <span class="w-3 h-3 rounded-full bg-amber-500"></span>
+                                <span class="w-3 h-3 rounded-full bg-emerald-500"></span>
+                                <span id="diagram-title-bar" class="ml-2 text-xs font-mono text-slate-300">diagram_01_vytvoreni_a_pripojeni.svg</span>
+                            </div>
+                            <button onclick="openDiagramModal()" class="text-xs font-mono text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/>
+                                </svg>
+                                Zvětšit diagram
+                            </button>
+                        </div>
+
+                        <!-- DIAGRAM 1: VYTVOŘENÍ A PŘIPOJENÍ UŽIVATELE -->
+                        <div id="diagram-1-container" class="diagram-wrapper p-2 sm:p-6 bg-white">
+                            <svg id="svg-diagram-1" viewBox="0 0 1160 490" xmlns="http://www.w3.org/2000/svg" font-family="Inter, Arial, sans-serif">
+                                <defs>
+                                    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7"/>
+                                    </marker>
+                                    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+                                    </marker>
+                                    <marker id="arrow-brown" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#92400e"/>
+                                    </marker>
+                                    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+                                    </marker>
+                                </defs>
+
+                                <!-- ==================== SERVER 1: CA.jdu-spat.cz ==================== -->
+                                <rect x="20" y="15" width="320" height="235" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                <rect x="20" y="15" width="320" height="26" fill="#f8fafc" stroke="#1e293b" stroke-width="1.5"/>
+                                <text x="180" y="33" font-size="13" font-weight="bold" text-anchor="middle" fill="#0f172a">CA.jdu-spat.cz</text>
+
+                                <!-- openssl -->
+                                <rect x="38" y="65" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="93" y="95" font-size="12" text-anchor="middle" fill="#0f172a">openssl</text>
+
+                                <!-- Uložiště certifikátů (Cylinder) -->
+                                <path d="M 225 72 L 225 115 A 32 10 0 0 0 289 115 L 289 72" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <ellipse cx="257" cy="72" rx="32" ry="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="257" y="96" font-size="11" text-anchor="middle" fill="#0f172a">Uložiště</text>
+                                <text x="257" y="110" font-size="11" text-anchor="middle" fill="#0f172a">certifikátů</text>
+
+                                <!-- Web UI CA -->
+                                <rect x="38" y="175" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="93" y="198" font-size="12" text-anchor="middle" fill="#0f172a">Web UI</text>
+                                <text x="93" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:443</text>
+
+                                <!-- OCSP Endpoint -->
+                                <rect x="195" y="175" width="125" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="257" y="198" font-size="12" text-anchor="middle" fill="#0f172a">OCSP Endpoint</text>
+                                <text x="257" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:443/ocsp</text>
+
+                                <!-- Interní šipky v CA (Modrá) -->
+                                <line x1="93" y1="175" x2="93" y2="122" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow-blue)" marker-start="url(#arrow-blue)"/>
+                                <text x="93" y="146" font-size="10" text-anchor="middle" fill="#0284c7" font-weight="500">Vytvoření certifikátu</text>
+                                <text x="93" y="158" font-size="10" text-anchor="middle" fill="#0284c7" font-weight="500">pomocí openssl</text>
+
+                                <polyline points="148,195 172,195 172,95 220,95" fill="none" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+                                <text x="192" y="138" font-size="10" text-anchor="middle" fill="#0284c7">Uložení</text>
+                                <text x="192" y="150" font-size="10" text-anchor="middle" fill="#0284c7">certifikátu</text>
+
+                                <!-- ==================== SERVER 2: VPN.jdu-spat.cz ==================== -->
+                                <rect x="495" y="15" width="320" height="235" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                <rect x="495" y="15" width="320" height="26" fill="#f8fafc" stroke="#1e293b" stroke-width="1.5"/>
+                                <text x="655" y="33" font-size="13" font-weight="bold" text-anchor="middle" fill="#0f172a">VPN.jdu-spat.cz</text>
+
+                                <!-- Web UI VPN -->
+                                <rect x="515" y="65" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="570" y="95" font-size="12" text-anchor="middle" fill="#0f172a">Web UI</text>
+
+                                <!-- Uložiště peerů (Cylinder) -->
+                                <path d="M 705 72 L 705 115 A 32 10 0 0 0 769 115 L 769 72" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <ellipse cx="737" cy="72" rx="32" ry="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="737" y="96" font-size="11" text-anchor="middle" fill="#0f172a">Uložiště</text>
+                                <text x="737" y="110" font-size="11" text-anchor="middle" fill="#0f172a">peerů</text>
+
+                                <!-- nginx proxy -->
+                                <rect x="515" y="175" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="570" y="198" font-size="12" text-anchor="middle" fill="#0f172a">nginx proxy</text>
+                                <text x="570" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:443</text>
+
+                                <!-- wireguard server -->
+                                <rect x="675" y="175" width="125" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="737" y="198" font-size="12" text-anchor="middle" fill="#0f172a">wireguard server</text>
+                                <text x="737" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:51820</text>
+
+                                <!-- Interní šipky ve VPN (Hnědá) -->
+                                <line x1="625" y1="90" x2="700" y2="90" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow-brown)"/>
+                                <text x="663" y="84" font-size="10" text-anchor="middle" fill="#92400e">Uložení peera</text>
+
+                                <line x1="570" y1="170" x2="570" y2="122" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow-brown)" marker-start="url(#arrow-brown)"/>
+
+                                <polyline points="625,105 645,105 645,195 670,195" fill="none" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow-brown)"/>
+                                <text x="645" y="138" font-size="10" text-anchor="middle" fill="#92400e">Vytvoření peera</text>
+                                <text x="645" y="150" font-size="10" text-anchor="middle" fill="#92400e">na wireguard serveru</text>
+
+                                <!-- OCSP ověření mezi CA a VPN (Hnědá) -->
+                                <line x1="325" y1="201" x2="510" y2="201" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow-brown)" marker-start="url(#arrow-brown)"/>
+                                <rect x="352" y="178" width="130" height="44" fill="#ffffff" fill-opacity="0.9"/>
+                                <text x="417" y="191" font-size="10.5" text-anchor="middle" fill="#92400e" font-weight="600">Ověření platnosti</text>
+                                <text x="417" y="204" font-size="10.5" text-anchor="middle" fill="#92400e">certifikátu vůči CA</text>
+                                <text x="417" y="217" font-size="10" font-family="JetBrains Mono, monospace" text-anchor="middle" fill="#16a34a" font-weight="bold">{"status":"good"}</text>
+
+                                <!-- ==================== INTRANET ==================== -->
+                                <rect x="910" y="15" width="230" height="235" fill="#ffffff" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="5 4"/>
+                                <line x1="910" y1="41" x2="1140" y2="41" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="5 4"/>
+                                <text x="1025" y="33" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#0f172a">Intranet společnosti Jdu Spát</text>
+
+                                <rect x="970" y="102" width="110" height="55" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="1025" y="134" font-size="12" text-anchor="middle" fill="#0f172a">Vnitřní server</text>
+
+                                <!-- Propojení VPN -> Intranet (Fialová) -->
+                                <polyline points="800,201 865,201 865,130 965,130" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#arrow-purple)" marker-start="url(#arrow-purple)"/>
+
+                                <!-- ==================== AKTÉŘI (ADMIN & UŽIVATEL) ==================== -->
+                                <!-- Admin Stick Figure -->
+                                <g transform="translate(175, 365)">
+                                    <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="14" x2="0" y2="55" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="-22" y1="28" x2="22" y2="28" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="-18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <text x="0" y="103" font-size="12" font-weight="600" text-anchor="middle" fill="#0f172a">Admin</text>
+                                </g>
+
+                                <!-- Uživatel Stick Figure -->
+                                <g transform="translate(655, 365)">
+                                    <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="14" x2="0" y2="55" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="-22" y1="28" x2="22" y2="28" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="-18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <text x="0" y="103" font-size="12" font-weight="600" text-anchor="middle" fill="#0f172a">Uživatel</text>
+                                </g>
+
+                                <!-- 1. Admin <-> CA Web UI (Modrá) -->
+                                <polyline points="150,400 93,400 93,232" fill="none" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow-blue)" marker-start="url(#arrow-blue)"/>
+                                <rect x="28" y="310" width="130" height="38" fill="#ffffff"/>
+                                <text x="93" y="324" font-size="10.5" text-anchor="middle" fill="#0284c7" font-weight="600">Požadavek</text>
+                                <text x="93" y="336" font-size="10.5" text-anchor="middle" fill="#0284c7">na vytvoření uživatelského</text>
+                                <text x="93" y="348" font-size="10.5" text-anchor="middle" fill="#0284c7">certifikátu</text>
+
+                                <!-- 2. Admin -> Uživatel (Zelená) -->
+                                <line x1="205" y1="400" x2="625" y2="400" stroke="#16a34a" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+                                <rect x="345" y="390" width="145" height="18" fill="#ffffff"/>
+                                <text x="417" y="403" font-size="11" text-anchor="middle" fill="#16a34a" font-weight="600">Předání certifikátu uživateli</text>
+
+                                <!-- 3. Uživatel <-> Nginx proxy (Hnědá) -->
+                                <polyline points="630,400 570,400 570,232" fill="none" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow-brown)" marker-start="url(#arrow-brown)"/>
+                                <rect x="502" y="295" width="136" height="30" fill="#ffffff"/>
+                                <text x="570" y="308" font-size="10.5" text-anchor="middle" fill="#92400e" font-weight="600">Požadavek o vytvoření</text>
+                                <text x="570" y="320" font-size="10.5" text-anchor="middle" fill="#92400e">wireguard konfigurace</text>
+
+                                <!-- 4. Uživatel <-> WireGuard server (Fialová) -->
+                                <polyline points="680,400 737,400 737,232" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#arrow-purple)" marker-start="url(#arrow-purple)"/>
+                                <rect x="668" y="295" width="138" height="30" fill="#ffffff"/>
+                                <text x="737" y="308" font-size="10.5" text-anchor="middle" fill="#7c3aed" font-weight="600">Připojení na wireguard server</text>
+                                <text x="737" y="320" font-size="10.5" text-anchor="middle" fill="#7c3aed">pomocí získané konfigurace</text>
+
+                                <!-- ==================== LEGENDA ==================== -->
+                                <rect x="910" y="330" width="230" height="145" fill="#ffffff" stroke="#1e293b" stroke-width="1.4"/>
+                                <rect x="910" y="330" width="230" height="24" fill="#f8fafc" stroke="#1e293b" stroke-width="1.4"/>
+                                <text x="1025" y="346" font-size="12" font-weight="bold" text-anchor="middle" fill="#0f172a">Legenda</text>
+
+                                <text x="922" y="374" font-size="11" fill="#0284c7" font-weight="600">1. Vytvoření uživatelského certifikátu</text>
+                                <text x="922" y="401" font-size="11" fill="#16a34a" font-weight="600">2. Předání certifikátu uživateli</text>
+                                <text x="922" y="428" font-size="11" fill="#92400e" font-weight="600">3. Tvorba peeru na připojení uživatelem</text>
+                                <text x="922" y="455" font-size="11" fill="#7c3aed" font-weight="600">4. Připojení na wireguard VPN tunel</text>
+                            </svg>
+                        </div>
+
+                        <!-- DIAGRAM 2: REVOKACE CERTIFIKÁTU A ODPOJENÍ -->
+                        <div id="diagram-2-container" class="diagram-wrapper p-2 sm:p-6 bg-white hidden">
+                            <svg id="svg-diagram-2" viewBox="0 0 1160 490" xmlns="http://www.w3.org/2000/svg" font-family="Inter, Arial, sans-serif">
+                                <defs>
+                                    <marker id="arrow2-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7"/>
+                                    </marker>
+                                    <marker id="arrow2-brown" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#92400e"/>
+                                    </marker>
+                                    <marker id="arrow2-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+                                    </marker>
+                                </defs>
+
+                                <!-- ==================== SERVER 1: CA.jdu-spat.cz ==================== -->
+                                <rect x="20" y="15" width="320" height="235" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                <rect x="20" y="15" width="320" height="26" fill="#f8fafc" stroke="#1e293b" stroke-width="1.5"/>
+                                <text x="180" y="33" font-size="13" font-weight="bold" text-anchor="middle" fill="#0f172a">CA.jdu-spat.cz</text>
+
+                                <!-- openssl -->
+                                <rect x="38" y="65" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="93" y="95" font-size="12" text-anchor="middle" fill="#0f172a">openssl</text>
+
+                                <!-- Uložiště certifikátů -->
+                                <path d="M 225 72 L 225 115 A 32 10 0 0 0 289 115 L 289 72" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <ellipse cx="257" cy="72" rx="32" ry="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="257" y="96" font-size="11" text-anchor="middle" fill="#0f172a">Uložiště</text>
+                                <text x="257" y="110" font-size="11" text-anchor="middle" fill="#0f172a">certifikátů</text>
+
+                                <!-- Web UI CA -->
+                                <rect x="38" y="175" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="93" y="198" font-size="12" text-anchor="middle" fill="#0f172a">Web UI</text>
+                                <text x="93" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:443</text>
+
+                                <!-- OCSP Endpoint -->
+                                <rect x="195" y="175" width="125" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="257" y="198" font-size="12" text-anchor="middle" fill="#0f172a">OCSP Endpoint</text>
+                                <text x="257" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:443/ocsp</text>
+
+                                <!-- Interní šipky v CA (Modrá) -->
+                                <line x1="93" y1="175" x2="93" y2="122" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2-blue)" marker-start="url(#arrow2-blue)"/>
+                                <text x="93" y="146" font-size="10" text-anchor="middle" fill="#0284c7" font-weight="500">Revokace certifikátu</text>
+                                <text x="93" y="158" font-size="10" text-anchor="middle" fill="#0284c7" font-weight="500">pomocí openssl</text>
+
+                                <polyline points="148,186 170,186 170,95 220,95" fill="none" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2-blue)"/>
+                                <text x="190" y="132" font-size="10" text-anchor="middle" fill="#0284c7">Smazání</text>
+                                <text x="190" y="144" font-size="10" text-anchor="middle" fill="#0284c7">certifikátu</text>
+
+                                <!-- ==================== WEBHOOK Z CA DO VPN (MODRÁ) ==================== -->
+                                <polyline points="148,196 418,196 418,92 510,92" fill="none" stroke="#0284c7" stroke-width="1.7" marker-end="url(#arrow2-blue)"/>
+                                <rect x="335" y="105" width="166" height="42" fill="#ffffff" fill-opacity="0.95"/>
+                                <text x="418" y="118" font-size="10.5" text-anchor="middle" fill="#0284c7" font-weight="600">Poslání hooku na smazání peerů</text>
+                                <text x="418" y="131" font-size="10.5" text-anchor="middle" fill="#0284c7">revokovaného uživatele</text>
+                                <text x="418" y="144" font-size="10.5" font-family="JetBrains Mono, monospace" text-anchor="middle" fill="#0284c7" font-weight="bold">/api/revoke-webhook</text>
+
+                                <!-- ==================== SERVER 2: VPN.jdu-spat.cz ==================== -->
+                                <rect x="495" y="15" width="320" height="235" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                <rect x="495" y="15" width="320" height="26" fill="#f8fafc" stroke="#1e293b" stroke-width="1.5"/>
+                                <text x="655" y="33" font-size="13" font-weight="bold" text-anchor="middle" fill="#0f172a">VPN.jdu-spat.cz</text>
+
+                                <!-- Web UI VPN -->
+                                <rect x="515" y="65" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="570" y="95" font-size="12" text-anchor="middle" fill="#0f172a">Web UI</text>
+
+                                <!-- Uložiště peerů -->
+                                <path d="M 705 72 L 705 115 A 32 10 0 0 0 769 115 L 769 72" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <ellipse cx="737" cy="72" rx="32" ry="10" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="737" y="96" font-size="11" text-anchor="middle" fill="#0f172a">Uložiště</text>
+                                <text x="737" y="110" font-size="11" text-anchor="middle" fill="#0f172a">peerů</text>
+
+                                <!-- nginx proxy -->
+                                <rect x="515" y="175" width="110" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="570" y="198" font-size="12" text-anchor="middle" fill="#0f172a">nginx proxy</text>
+                                <text x="570" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:443</text>
+
+                                <!-- wireguard server -->
+                                <rect x="675" y="175" width="125" height="52" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="737" y="198" font-size="12" text-anchor="middle" fill="#0f172a">wireguard server</text>
+                                <text x="737" y="214" font-size="11" text-anchor="middle" fill="#334155">0.0.0.0:51820</text>
+
+                                <!-- Interní šipky ve VPN (Modrá - mazání) -->
+                                <line x1="625" y1="90" x2="700" y2="90" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2-blue)"/>
+                                <text x="663" y="84" font-size="10" text-anchor="middle" fill="#0284c7" font-weight="600">Smazání peera</text>
+
+                                <polyline points="625,105 648,105 648,195 670,195" fill="none" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2-blue)"/>
+                                <text x="648" y="138" font-size="10" text-anchor="middle" fill="#0284c7">Odstranění peera</text>
+                                <text x="648" y="150" font-size="10" text-anchor="middle" fill="#0284c7">z konfigurace</text>
+                                <text x="648" y="162" font-size="10" text-anchor="middle" fill="#0284c7">serveru</text>
+
+                                <!-- OCSP ověření mezi CA a VPN (Hnědá - REVOKED) -->
+                                <line x1="325" y1="206" x2="510" y2="206" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow2-brown)" marker-start="url(#arrow2-brown)"/>
+                                <rect x="352" y="183" width="130" height="44" fill="#ffffff" fill-opacity="0.92"/>
+                                <text x="417" y="196" font-size="10.5" text-anchor="middle" fill="#92400e" font-weight="600">Ověření platnosti</text>
+                                <text x="417" y="209" font-size="10.5" text-anchor="middle" fill="#92400e">certifikátu vůči CA</text>
+                                <text x="417" y="222" font-size="10" font-family="JetBrains Mono, monospace" text-anchor="middle" fill="#dc2626" font-weight="bold">{"status":"revoked"}</text>
+
+                                <!-- ==================== INTRANET (ODŘÍZNUTÝ) ==================== -->
+                                <rect x="910" y="15" width="230" height="235" fill="#ffffff" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="5 4"/>
+                                <line x1="910" y1="41" x2="1140" y2="41" stroke="#1e293b" stroke-width="1.5" stroke-dasharray="5 4"/>
+                                <text x="1025" y="33" font-size="12.5" font-weight="bold" text-anchor="middle" fill="#0f172a">Intranet společnosti Jdu Spát</text>
+
+                                <rect x="970" y="102" width="110" height="55" fill="#ffffff" stroke="#1e293b" stroke-width="1.3"/>
+                                <text x="1025" y="134" font-size="12" text-anchor="middle" fill="#0f172a">Vnitřní server</text>
+
+                                <!-- ==================== AKTÉŘI ==================== -->
+                                <g transform="translate(175, 365)">
+                                    <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="14" x2="0" y2="55" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="-22" y1="28" x2="22" y2="28" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="-18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <text x="0" y="103" font-size="12" font-weight="600" text-anchor="middle" fill="#0f172a">Admin</text>
+                                </g>
+
+                                <g transform="translate(655, 365)">
+                                    <circle cx="0" cy="0" r="14" fill="#ffffff" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="14" x2="0" y2="55" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="-22" y1="28" x2="22" y2="28" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="-18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <line x1="0" y1="55" x2="18" y2="85" stroke="#1e293b" stroke-width="1.5"/>
+                                    <text x="0" y="103" font-size="12" font-weight="600" text-anchor="middle" fill="#0f172a">Uživatel</text>
+                                </g>
+
+                                <!-- 1. Admin <-> CA Web UI (Modrá - revokace) -->
+                                <polyline points="150,400 93,400 93,232" fill="none" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2-blue)" marker-start="url(#arrow2-blue)"/>
+                                <rect x="28" y="310" width="130" height="38" fill="#ffffff"/>
+                                <text x="93" y="324" font-size="10.5" text-anchor="middle" fill="#0284c7" font-weight="600">Požadavek</text>
+                                <text x="93" y="336" font-size="10.5" text-anchor="middle" fill="#0284c7">na revokaci uživatelského</text>
+                                <text x="93" y="348" font-size="10.5" text-anchor="middle" fill="#0284c7">certifikátu</text>
+
+                                <!-- 2. Uživatel -> Nginx proxy (ZAMÍTNUTO + ČERVENÝ ZÁKAZ) -->
+                                <polyline points="630,400 570,400 570,234" fill="none" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow2-brown)" marker-start="url(#arrow2-brown)"/>
+                                <rect x="498" y="285" width="144" height="52" fill="#ffffff"/>
+                                <text x="570" y="298" font-size="10.5" text-anchor="middle" fill="#92400e" font-weight="600">Požadavek o vytvoření</text>
+                                <text x="570" y="310" font-size="10.5" text-anchor="middle" fill="#92400e">wireguard konfigurace</text>
+                                <text x="570" y="322" font-size="10.5" text-anchor="middle" fill="#dc2626" font-weight="bold">zamítnut kvůli</text>
+                                <text x="570" y="334" font-size="10.5" text-anchor="middle" fill="#dc2626" font-weight="bold">neplatnému certifikátu</text>
+                                <!-- Červený symbol zákazu 1 -->
+                                <g transform="translate(570, 227)">
+                                    <circle cx="0" cy="0" r="10" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+                                    <line x1="-7" y1="-7" x2="7" y2="7" stroke="#dc2626" stroke-width="2.5"/>
+                                </g>
+
+                                <!-- 3. Uživatel -> WireGuard server (ZAMÍTNUTO + ČERVENÝ ZÁKAZ) -->
+                                <polyline points="680,400 737,400 737,234" fill="none" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#arrow2-purple)" marker-start="url(#arrow2-purple)"/>
+                                <rect x="665" y="285" width="144" height="52" fill="#ffffff"/>
+                                <text x="737" y="298" font-size="10.5" text-anchor="middle" fill="#7c3aed" font-weight="600">Připojení na wireguard server</text>
+                                <text x="737" y="310" font-size="10.5" text-anchor="middle" fill="#7c3aed">pomocí získané konfigurace</text>
+                                <text x="737" y="322" font-size="10.5" text-anchor="middle" fill="#dc2626" font-weight="bold">zamítnuto kvůli</text>
+                                <text x="737" y="334" font-size="10.5" text-anchor="middle" fill="#dc2626" font-weight="bold">neplatnému certifikátu</text>
+                                <!-- Červený symbol zákazu 2 -->
+                                <g transform="translate(737, 227)">
+                                    <circle cx="0" cy="0" r="10" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+                                    <line x1="-7" y1="-7" x2="7" y2="7" stroke="#dc2626" stroke-width="2.5"/>
+                                </g>
+
+                                <!-- ==================== LEGENDA ==================== -->
+                                <rect x="910" y="330" width="230" height="145" fill="#ffffff" stroke="#1e293b" stroke-width="1.4"/>
+                                <rect x="910" y="330" width="230" height="24" fill="#f8fafc" stroke="#1e293b" stroke-width="1.4"/>
+                                <text x="1025" y="346" font-size="12" font-weight="bold" text-anchor="middle" fill="#0f172a">Legenda</text>
+
+                                <text x="922" y="378" font-size="11" fill="#0284c7" font-weight="600">1. Revokace uživatelského certifikátu</text>
+                                <text x="922" y="410" font-size="11" fill="#92400e" font-weight="600">2. Připojení na webové UI VPN serveru</text>
+                                <text x="922" y="442" font-size="11" fill="#7c3aed" font-weight="600">3. Připojení na wireguard VPN server</text>
+                            </svg>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 6: DOKUMENTACE OBOU KOMPONENT -->
+                <section id="komponenty" class="space-y-6">
+                    <div>
+                        <span class="text-xs font-mono text-violet-400 uppercase tracking-wider">Implementace v Pythonu (FastAPI)</span>
+                        <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Dokumentace jednotlivých aplikací</h2>
+                        <p class="text-slate-400 mt-2 text-sm sm:text-base">
+                            Obě serverové části jsou napsány v moderním asynchronním frameworku <strong>FastAPI</strong> s důrazem na bezpečnost, atomické operace a čistou strukturu.
+                        </p>
+                    </div>
+
+                    <!-- Přepínač záložek komponent -->
+                    <div class="flex border-b border-slate-800 gap-2">
+                        <button id="tab-vpn" onclick="switchComponentTab('vpn')" class="px-4 py-3 text-sm font-semibold border-b-2 border-cyan-500 text-cyan-400 transition cursor-pointer">
+                            🛡️ 1. WireGuard PKI & mTLS Portal (vpn.jdu-spat.cz)
+                        </button>
+                        <button id="tab-ca" onclick="switchComponentTab('ca')" class="px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition cursor-pointer">
+                            🔐 2. CA Server (ca.jdu-spat.cz)
+                        </button>
+                    </div>
+
+                    <!-- Obsah záložky 1: VPN Portal -->
+                    <div id="content-vpn" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div class="lg:col-span-2 space-y-4">
+                            <div class="p-6 rounded-2xl bg-cyber-900 border border-slate-800 space-y-4">
+                                <h3 class="text-xl font-bold text-white">Klíčové funkce VPN Portálu</h3>
+                                <ul class="space-y-3 text-sm text-slate-300">
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 font-mono text-xs mt-0.5">mTLS</span>
+                                        <div>
+                                            <strong class="text-white">Autentizace přes klientské certifikáty:</strong> Nginx ukončuje TLS spojení, ověřuje klientský certifikát proti Root CA a CRL seznamu a předá identitu (<code class="text-cyan-300">$ssl_client_s_dn</code>, sériové číslo) aplikaci.
+                                        </div>
+                                    </li>
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-xs mt-0.5">WG CLI</span>
+                                        <div>
+                                            <strong class="text-white">Dynamická správa rozhraní <code class="text-emerald-300">wg0</code>:</strong> Generování klíčů (<code class="text-slate-300">wg genkey</code> / <code class="text-slate-300">wg pubkey</code>), automatická alokace volných IP adres bez kolizí a okamžitá aktivace v jádře příkazem <code class="text-slate-300">wg set wg0 peer ...</code> bez výpadku ostatních uživatelů.
+                                        </div>
+                                    </li>
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 font-mono text-xs mt-0.5">HOOK</span>
+                                        <div>
+                                            <strong class="text-white">Endpoint <code class="text-rose-300">/api/revoke-webhook</code>:</strong> Přijímá HTTP POST notifikaci z CA autority. Podle sériového čísla certifikátu (<code class="text-slate-300">certId</code>) okamžitě odstraní peer z jádra i z databáze.
+                                        </div>
+                                    </li>
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 font-mono text-xs mt-0.5">LOCK</span>
+                                        <div>
+                                            <strong class="text-white">Resilientní úložiště & Resynchronizace:</strong> Databáze <code class="text-slate-300">db.json</code> je chráněna souborovými zámky (<code class="text-slate-300">filelock</code>) a atomickým zápisem. Při startu služby se stav kernelu vyčistí a synchronizuje podle <code class="text-slate-300">db.json</code>.
+                                        </div>
+                                    </li>
+                                </ul>
+                            </div>
+
+                            <!-- Požadavky na systém -->
+                            <div class="p-5 rounded-2xl bg-cyber-900 border border-slate-800">
+                                <h4 class="text-sm font-mono uppercase text-slate-400 mb-3">Systémové požadavky & Bezpečnost</h4>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-300">
+                                    <div class="p-3 rounded-lg bg-cyber-950 border border-slate-800">
+                                        <span class="text-cyan-400 font-semibold block mb-1">OS & Runtime</span>
+                                        Linux (Debian 12 / Ubuntu 24.04 LTS), Python &ge; 3.10, systemd služba
+                                    </div>
+                                    <div class="p-3 rounded-lg bg-cyber-950 border border-slate-800">
+                                        <span class="text-emerald-400 font-semibold block mb-1">Síť & Oprávnění</span>
+                                        <code class="text-slate-200">wireguard-tools</code>, omezené <code class="text-slate-200">sudo</code> pouze pro příkaz <code class="text-slate-200">wg</code>, Nginx proxy
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Struktura projektu VPN -->
+                        <div class="p-6 rounded-2xl bg-cyber-900 border border-slate-800 font-mono text-xs">
+                            <div class="text-slate-400 uppercase tracking-wider mb-3 font-sans font-semibold">Struktura VPN Portálu</div>
+                            <pre class="text-slate-300 leading-relaxed overflow-x-auto"><code>vpn-portal/
+├── <span class="text-cyan-400">main.py</span>          <span class="text-slate-500"># FastAPI, UI & Webhook</span>
+├── <span class="text-emerald-400">db.json</span>          <span class="text-slate-500"># Databáze peerů</span>
+├── <span class="text-amber-400">db.json.lock</span>     <span class="text-slate-500"># Souborový zámek</span>
+├── <span class="text-violet-400">.env</span>             <span class="text-slate-500"># Konfigurace IP & secret</span>
+├── requirements.txt <span class="text-slate-500"># Závislosti (fastapi, filelock)</span>
+└── README.md</code></pre>
+                        </div>
+                    </div>
+
+                    <!-- Obsah záložky 2: CA Server -->
+                    <div id="content-ca" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div class="lg:col-span-2 space-y-4">
+                            <div class="p-6 rounded-2xl bg-cyber-900 border border-slate-800 space-y-4">
+                                <h3 class="text-xl font-bold text-white">Klíčové funkce CA Serveru</h3>
+                                <ul class="space-y-3 text-sm text-slate-300">
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-violet-500/10 text-violet-400 font-mono text-xs mt-0.5">ASCII</span>
+                                        <div>
+                                            <strong class="text-white">Normalizace Common Name (CN) bez diakritiky:</strong> Ze jména <em>„Jiří Novák“</em> automaticky tvoří <code class="text-violet-300">CN=Jiri Novak</code> a SAN email <code class="text-slate-300">jiri.novak@jdu-spat.cz</code>. Tím předchází poškození kódování v HTTP hlavičkách Nginxu (<code class="text-slate-300">$ssl_client_s_dn</code>).
+                                        </div>
+                                    </li>
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 font-mono text-xs mt-0.5">EXPORT</span>
+                                        <div>
+                                            <strong class="text-white">Multi-formátový export (.p12 & .pem):</strong> Generuje PKCS#12 (<code class="text-cyan-300">.p12</code>) pro přímý import do Firefoxu, Windows i macOS (obsahuje privátní klíč, certifikát i Root CA), a také sloučený <code class="text-cyan-300">.pem</code> balíček.
+                                        </div>
+                                    </li>
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono text-xs mt-0.5">RFC 5280</span>
+                                        <div>
+                                            <strong class="text-white">Veřejné distribuční body (<code class="text-emerald-300">/ca.crt</code> a <code class="text-emerald-300">/crl.pem</code>):</strong> Při každé revokaci OpenSSL okamžitě přegeneruje Certificate Revocation List (<code class="text-slate-300">crl.pem</code>).
+                                        </div>
+                                    </li>
+                                    <li class="flex items-start gap-3">
+                                        <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 font-mono text-xs mt-0.5">ASYNC</span>
+                                        <div>
+                                            <strong class="text-white">Asynchronní Webhook na VPN server:</strong> Po revokaci odešle POST na <code class="text-rose-300">VPN_REVOKE_URL</code>. Pokud je VPN server dočasně nedostupný, lokální revokace i CRL proběhnou v pořádku a stav doručení se zaloguje.
+                                        </div>
+                                    </li>
+                                </ul>
+                            </div>
+
+                            <div class="p-5 rounded-2xl bg-cyber-900 border border-slate-800">
+                                <h4 class="text-sm font-mono uppercase text-slate-400 mb-3">Moderní Python Tooling (uv + FastAPI + OpenSSL)</h4>
+                                <p class="text-xs text-slate-300 leading-relaxed">
+                                    CA server využívá Python &ge; 3.12 a ultra-rychlý správce balíčků <code class="text-cyan-300">uv</code>. Obsahuje také vlastní integrační testovací sadu (<code class="text-emerald-300">test_caserver.py</code>), která automaticky ověřuje celý životní cyklus od vydání certifikátu přes export až po revokaci a odeslání webhooku.
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- Struktura projektu CA -->
+                        <div class="p-6 rounded-2xl bg-cyber-900 border border-slate-800 font-mono text-xs">
+                            <div class="text-slate-400 uppercase tracking-wider mb-3 font-sans font-semibold">Struktura CA Serveru</div>
+                            <pre class="text-slate-300 leading-relaxed overflow-x-auto"><code>caserver/
+├── pyproject.toml   <span class="text-slate-500"># uv konfigurace</span>
+├── config.py        <span class="text-slate-500"># Nastavení & .env</span>
+├── <span class="text-violet-400">ca_manager.py</span>    <span class="text-slate-500"># Wrapper nad OpenSSL</span>
+├── <span class="text-cyan-400">main.py</span>          <span class="text-slate-500"># Web UI, API & Webhook</span>
+├── <span class="text-emerald-400">test_caserver.py</span> <span class="text-slate-500"># Integrační testy</span>
+├── templates/       <span class="text-slate-500"># Jinja2 UI šablony</span>
+└── ca/              <span class="text-slate-500"># PKI úložiště</span>
+    ├── openssl.cnf
+    ├── ca.crt / ca.key
+    ├── index.txt / serial
+    ├── certs/ & keys/
+    └── crl/crl.pem</code></pre>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 7: NGINX, WEBHOOK & REST API -->
+                <section id="konfigurace-api" class="space-y-6">
+                    <div>
+                        <span class="text-xs font-mono text-amber-400 uppercase tracking-wider">Integrace & Rozhraní</span>
+                        <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Konfigurace Nginx mTLS, Webhook a REST API</h2>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <!-- Blok 1: Nginx mTLS -->
+                        <div class="rounded-2xl bg-cyber-900 border border-slate-800 overflow-hidden">
+                            <div class="px-4 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
+                                <span class="text-xs font-mono text-cyan-400 font-semibold">nginx.conf // mTLS & CRL Ověřování</span>
+                                <button onclick="copyCodeBlock('code-nginx', this)" class="text-xs font-mono px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer">Kopírovat</button>
+                            </div>
+                            <pre id="code-nginx" class="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed"><code># Cesta ke kořenovému certifikátu CA (/ca.crt)
+ssl_client_certificate /data/custom_ssl/ca.cer;
+ssl_verify_client on;
+
+# Automatické ověřování revokací přes CRL (/crl.pem)
+ssl_crl /data/custom_ssl/crl.pem;
+
+# Předání identity z certifikátu do FastAPI backendu
+proxy_set_header X-SSL-Client-Verify $ssl_client_verify;
+proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;
+proxy_set_header X-SSL-Client-Serial $ssl_client_serial;</code></pre>
+                        </div>
+
+                        <!-- Blok 2: JSON Webhook Payload -->
+                        <div class="rounded-2xl bg-cyber-900 border border-slate-800 overflow-hidden">
+                            <div class="px-4 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
+                                <span class="text-xs font-mono text-rose-400 font-semibold">POST /api/revoke-webhook // JSON Payload</span>
+                                <button onclick="copyCodeBlock('code-webhook', this)" class="text-xs font-mono px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer">Kopírovat</button>
+                            </div>
+                            <pre id="code-webhook" class="p-4 text-xs font-mono text-slate-300 overflow-x-auto leading-relaxed"><code>{
+  "serial_number": "1016",
+  "serial": "1016",
+  "status": "revoked",
+  "revoked_at": "2026-12-01T19:45:00Z",
+  "ca": "jdu-spat CA"
+}
+
+// Reakce VPN serveru:
+// 1. Vyhledá peer podle certId == "1016" v db.json
+// 2. Spustí: sudo wg set wg0 peer &lt;pubkey&gt; remove
+// 3. Odstraní záznam z db.json pod filelockem</code></pre>
+                        </div>
+                    </div>
+
+                    <!-- Přehled REST API Endpointů CA serveru -->
+                    <div class="rounded-2xl bg-cyber-900 border border-slate-800 overflow-hidden">
+                        <div class="px-5 py-3.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
+                            <span class="text-sm font-semibold text-white">Přehled REST API Endpointů (CA Server)</span>
+                            <span class="text-xs font-mono text-emerald-400">Swagger UI: /docs</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left text-xs font-mono">
+                                <thead class="bg-cyber-950/60 text-slate-400 border-b border-slate-800">
+                                    <tr>
+                                        <th class="p-3.5">Metoda</th>
+                                        <th class="p-3.5">Endpoint</th>
+                                        <th class="p-3.5 font-sans">Popis</th>
+                                        <th class="p-3.5 font-sans">Autentizace</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-800/70 text-slate-300">
+                                    <tr>
+                                        <td class="p-3.5"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">GET</span></td>
+                                        <td class="p-3.5 text-white">/ca.crt</td>
+                                        <td class="p-3.5 font-sans">Stažení veřejného kořenového CA certifikátu</td>
+                                        <td class="p-3.5 font-sans text-slate-400">Veřejné</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="p-3.5"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">GET</span></td>
+                                        <td class="p-3.5 text-white">/crl.pem</td>
+                                        <td class="p-3.5 font-sans">Stažení veřejného CRL seznamu revokací (RFC 5280)</td>
+                                        <td class="p-3.5 font-sans text-slate-400">Veřejné</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="p-3.5"><span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-400">POST</span></td>
+                                        <td class="p-3.5 text-white">/api/certificates</td>
+                                        <td class="p-3.5 font-sans">Vytvoření nového uživatelského certifikátu (CN bez diakritiky)</td>
+                                        <td class="p-3.5 font-sans text-amber-300">Bearer / Session</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="p-3.5"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400">GET</span></td>
+                                        <td class="p-3.5 text-white">/api/certificates/{serial}/download</td>
+                                        <td class="p-3.5 font-sans">Stažení souboru (?format=pem|p12|cert|key)</td>
+                                        <td class="p-3.5 font-sans text-amber-300">Bearer / Session</td>
+                                    </tr>
+                                    <tr>
+                                        <td class="p-3.5"><span class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400">POST</span></td>
+                                        <td class="p-3.5 text-white">/api/certificates/{serial}/revoke</td>
+                                        <td class="p-3.5 font-sans">Revokace certifikátu + aktualizace CRL + odeslání Webhooku</td>
+                                        <td class="p-3.5 font-sans text-amber-300">Bearer / Session</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 8: VÝKONNOSTNÍ TESTOVÁNÍ POMOCÍ IPERF3 -->
+                <section id="iperf-testovani" class="space-y-6">
+                    <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                        <div>
+                            <span class="text-xs font-mono text-amber-400 uppercase tracking-wider">Benchmark v izolovaném testbedu</span>
+                            <h2 class="text-2xl sm:text-3xl font-bold text-white mt-1">Výkonnostní testování (iperf3)</h2>
+                            <p class="text-slate-400 mt-2 text-sm sm:text-base">
+                                Měření propustnosti v testbedu příkazem <code class="text-amber-300">iperf3 -c &lt;IP&gt; -t 10 -O 5 -P 1</code> (10 sekund čistého přenosu po vynechání prvních 5 sekund TCP slow-startu, 1 stream).
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Srovnávací tabulka měření -->
+                    <div class="overflow-x-auto rounded-2xl border border-slate-800 bg-cyber-900 shadow-xl">
+                        <table class="w-full text-left border-collapse text-sm">
+                            <thead>
+                                <tr class="border-b border-slate-800 bg-slate-900/90 text-xs font-mono uppercase text-slate-400">
+                                    <th class="p-4">Scénář měření</th>
+                                    <th class="p-4">Trasa (Client → Server)</th>
+                                    <th class="p-4">Sender (Bitrate / Data)</th>
+                                    <th class="p-4">Receiver (Bitrate / Data)</th>
+                                    <th class="p-4">Retr</th>
+                                    <th class="p-4">Propustnost vs. Baseline</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-800/80">
+                                <tr class="hover:bg-slate-800/30 transition">
+                                    <td class="p-4 font-semibold text-white">
+                                        1. Přímé spojení bez tunelu
+                                        <span class="block text-xs font-normal text-slate-400">Nešifrovaný síťový provoz (Baseline)</span>
+                                    </td>
+                                    <td class="p-4 font-mono text-xs text-slate-300">10.10.0.56 → 10.10.0.55</td>
+                                    <td class="p-4 font-mono text-cyan-400 font-bold">793 Mbits/sec <span class="text-xs font-normal text-slate-400">(945 MB)</span></td>
+                                    <td class="p-4 font-mono text-cyan-400 font-bold">792 Mbits/sec <span class="text-xs font-normal text-slate-400">(947 MB)</span></td>
+                                    <td class="p-4 font-mono text-emerald-400">0</td>
+                                    <td class="p-4 font-mono text-slate-300">100.0 % <span class="text-xs text-slate-500">(referenční)</span></td>
+                                </tr>
+                                <tr class="hover:bg-slate-800/30 transition">
+                                    <td class="p-4 font-semibold text-white">
+                                        2. WireGuard (Soukromý + Veřejný klíč)
+                                        <span class="block text-xs font-normal text-slate-400">Standardní Curve25519 + ChaCha20-Poly1305</span>
+                                    </td>
+                                    <td class="p-4 font-mono text-xs text-slate-300">10.98.0.1 → 10.98.0.2</td>
+                                    <td class="p-4 font-mono text-violet-400 font-bold">659 Mbits/sec <span class="text-xs font-normal text-slate-400">(786 MB)</span></td>
+                                    <td class="p-4 font-mono text-violet-400 font-bold">659 Mbits/sec <span class="text-xs font-normal text-slate-400">(787 MB)</span></td>
+                                    <td class="p-4 font-mono text-emerald-400">0</td>
+                                    <td class="p-4 font-mono text-violet-300">~83.1 % <span class="text-xs text-slate-400">(režie ~16.9 %)</span></td>
+                                </tr>
+                                <tr class="bg-emerald-500/5 hover:bg-emerald-500/10 transition">
+                                    <td class="p-4 font-semibold text-white">
+                                        3. WireGuard + Preshared Key (PSK)
+                                        <span class="block text-xs font-normal text-emerald-300/80">Symetrický klíč pro post-kvantovou odolnost</span>
+                                    </td>
+                                    <td class="p-4 font-mono text-xs text-slate-300">10.98.0.1 → 10.98.0.2</td>
+                                    <td class="p-4 font-mono text-emerald-400 font-bold">670 Mbits/sec <span class="text-xs font-normal text-slate-400">(799 MB)</span></td>
+                                    <td class="p-4 font-mono text-emerald-400 font-bold">670 Mbits/sec <span class="text-xs font-normal text-slate-400">(800 MB)</span></td>
+                                    <td class="p-4 font-mono text-amber-300">1</td>
+                                    <td class="p-4 font-mono text-emerald-300 font-semibold">~84.5 % <span class="text-xs text-emerald-400/80">(0 % penalizace PSK)</span></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Vizuální pruhové srovnání + Rozbalovací surové výstupy -->
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <!-- Pruhový graf -->
+                        <div class="p-6 rounded-2xl bg-cyber-900 border border-slate-800 space-y-4">
+                            <h3 class="text-base font-bold text-white flex items-center justify-between">
+                                <span>Vizuální srovnání propustnosti (Receiver)</span>
+                                <span class="text-xs font-mono text-slate-400">Mbits/sec</span>
+                            </h3>
+                            <div class="space-y-4 text-sm pt-1">
+                                <div>
+                                    <div class="flex justify-between text-xs font-mono mb-1.5">
+                                        <span class="text-slate-200 font-medium">1. Přímé spojení bez tunelu (10.10.0.55)</span>
+                                        <span class="text-cyan-400 font-bold">792 Mbits/s (100 %)</span>
+                                    </div>
+                                    <div class="w-full h-3.5 bg-slate-800 rounded-full overflow-hidden p-0.5">
+                                        <div class="h-full bg-gradient-to-r from-cyan-500 to-cyan-400 rounded-full" style="width: 100%"></div>
+                                    </div>
+                                </div>
+                                <div>
+                                    <div class="flex justify-between text-xs font-mono mb-1.5">
+                                        <span class="text-slate-200 font-medium">3. WireGuard + Preshared Key (PSK)</span>
+                                        <span class="text-emerald-400 font-bold">670 Mbits/s (84.5 %)</span>
+                                    </div>
+                                    <div class="w-full h-3.5 bg-slate-800 rounded-full overflow-hidden p-0.5">
+                                        <div class="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 rounded-full" style="width: 84.5%"></div>
+                                    </div>
+                                </div>
+                                <div>
+                                    <div class="flex justify-between text-xs font-mono mb-1.5">
+                                        <span class="text-slate-200 font-medium">2. WireGuard (Privátní + Veřejný klíč)</span>
+                                        <span class="text-violet-400 font-bold">659 Mbits/s (83.1 %)</span>
+                                    </div>
+                                    <div class="w-full h-3.5 bg-slate-800 rounded-full overflow-hidden p-0.5">
+                                        <div class="h-full bg-gradient-to-r from-violet-500 to-violet-400 rounded-full" style="width: 83.1%"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="p-3.5 rounded-xl bg-cyber-950/80 border border-slate-800 text-xs text-slate-300 leading-relaxed">
+                                <strong class="text-emerald-400">Analýza výsledků:</strong> Režie ~15.5–16.9 % oproti čisté síti odpovídá zapouzdření UDP paketů (hlavička WireGuard + zmenšení MTU) a symetrickému šifrování <strong>ChaCha20-Poly1305</strong>. Přidání <code class="text-cyan-300">PresharedKey</code> nepřináší žádnou výkonnostní penalizaci, neboť se uplatňuje pouze při handshake každé 2 minuty.
+                            </div>
+                        </div>
+
+                        <!-- Rozbalovací / přepínací surové výstupy z terminálu -->
+                        <div class="rounded-2xl bg-cyber-900 border border-slate-800 overflow-hidden flex flex-col">
+                            <div class="px-4 py-3 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                                <div class="flex items-center gap-1.5">
+                                    <button id="btn-iperf-1" onclick="switchIperfLog(1)" class="px-2.5 py-1 rounded text-[11px] font-mono font-semibold bg-cyan-500 text-cyber-950 cursor-pointer">1. Bez tunelu</button>
+                                    <button id="btn-iperf-2" onclick="switchIperfLog(2)" class="px-2.5 py-1 rounded text-[11px] font-mono font-semibold bg-slate-800 text-slate-300 hover:text-white cursor-pointer">2. WG Klíče</button>
+                                    <button id="btn-iperf-3" onclick="switchIperfLog(3)" class="px-2.5 py-1 rounded text-[11px] font-mono font-semibold bg-slate-800 text-slate-300 hover:text-white cursor-pointer">3. WG + PSK</button>
+                                </div>
+                                <button onclick="copyActiveIperfLog(this)" class="text-xs font-mono px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition cursor-pointer">Kopírovat</button>
+                            </div>
+                            <pre id="iperf-raw-output" class="p-4 text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed max-h-64 overflow-y-auto"><code>root@cazbk:/home/pc# iperf3 -c 10.10.0.55 -t 10 -O 5 -P 1
+Connecting to host 10.10.0.55, port 5201
+[  5] local 10.10.0.56 port 46678 connected to 10.10.0.55 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  94.0 MBytes   788 Mbits/sec    0   1.57 MBytes
+[  5]   1.00-2.00   sec  93.9 MBytes   787 Mbits/sec    0   1.59 MBytes
+[  5]   2.00-3.00   sec  93.9 MBytes   787 Mbits/sec    0   1.63 MBytes
+[  5]   3.00-4.00   sec  94.4 MBytes   792 Mbits/sec    0   1.67 MBytes
+[  5]   4.00-5.00   sec  94.4 MBytes   792 Mbits/sec    0   1.72 MBytes
+[  5]   5.00-6.00   sec  94.0 MBytes   789 Mbits/sec    0   1.76 MBytes
+[  5]   6.00-7.00   sec  95.6 MBytes   802 Mbits/sec    0   1.80 MBytes
+[  5]   7.00-8.00   sec  94.1 MBytes   790 Mbits/sec    0   1.83 MBytes
+[  5]   8.00-9.00   sec  95.4 MBytes   800 Mbits/sec    0   1.87 MBytes
+[  5]   9.00-10.00  sec  95.5 MBytes   801 Mbits/sec    0   1.91 MBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.00  sec   945 MBytes   793 Mbits/sec    0             sender
+[  5]   0.00-10.02  sec   947 MBytes   792 Mbits/sec                  receiver
+iperf Done.</code></pre>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 9: INTERAKTIVNÍ SIMULÁTOR ŽIVOTNÍHO CYKLU -->
+                <section id="simulator" class="rounded-2xl bg-gradient-to-br from-slate-900 via-cyber-900 to-cyber-950 border border-emerald-500/30 p-6 sm:p-8 shadow-2xl space-y-6">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                        <div>
+                            <div class="inline-flex items-center gap-2 text-xs font-mono text-emerald-400 mb-1">
+                                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                                INTERAKTIVNÍ DEMO PRO OBHAJOBU
+                            </div>
+                            <h2 class="text-2xl font-bold text-white">Simulátor životního cyklu certifikátu a VPN tunelu</h2>
+                            <p class="text-sm text-slate-400 mt-1">Vyzkoušejte si celý tok v praxi: od vystavení certifikátu na CA až po jeho revokaci a okamžité odpojení peeru z rozhraní <code class="text-slate-200">wg0</code>.</p>
+                        </div>
+                        <button onclick="resetSimulator()" class="px-3 py-1.5 rounded-lg text-xs font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 self-start cursor-pointer">
+                            ↻ Resetovat demo
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <!-- Krok 1: CA Server -->
+                        <div class="p-5 rounded-xl bg-cyber-950/90 border border-slate-800 flex flex-col justify-between space-y-4">
+                            <div class="space-y-3">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-mono font-bold text-blue-400">1. CA.JDU-SPAT.CZ</span>
+                                    <span id="sim-ca-badge" class="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400">ČEKÁ NA VYDÁNÍ</span>
+                                </div>
+                                <h3 class="font-bold text-white text-base">Vydání klientského certifikátu</h3>
+                                <div class="space-y-2">
+                                    <label class="block text-xs text-slate-400">Jméno zaměstnance (s diakritikou):</label>
+                                    <input id="sim-user-input" type="text" value="Karlík FEI" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-blue-500">
+                                </div>
+                                <div id="sim-cert-info" class="hidden p-3 rounded-lg bg-blue-950/30 border border-blue-500/30 text-xs font-mono space-y-1 text-blue-200">
+                                    <div>CN: <span id="sim-cn" class="text-white font-bold"></span></div>
+                                    <div>Email: <span id="sim-email" class="text-slate-300"></span></div>
+                                    <div>Serial: <span id="sim-serial" class="text-amber-300"></span></div>
+                                    <div>Stav: <span id="sim-cert-status" class="text-emerald-400 font-bold">VALID</span></div>
+                                </div>
+                            </div>
+
+                            <div class="space-y-2 pt-2">
+                                <button id="btn-sim-issue" onclick="simIssueCert()" class="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition cursor-pointer">
+                                    Vydat certifikát (.p12 / .pem)
+                                </button>
+                                <button id="btn-sim-revoke" onclick="simRevokeCert()" disabled class="w-full py-2.5 px-4 rounded-lg bg-rose-600/20 text-rose-400 border border-rose-500/30 disabled:opacity-40 enabled:bg-rose-600 enabled:hover:bg-rose-500 enabled:text-white text-xs font-semibold transition cursor-pointer">
+                                    ⚠️ Revokovat certifikát (Spustit Webhook)
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Krok 2: VPN Portál -->
+                        <div class="p-5 rounded-xl bg-cyber-950/90 border border-slate-800 flex flex-col justify-between space-y-4">
+                            <div class="space-y-3">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-mono font-bold text-emerald-400">2. VPN.JDU-SPAT.CZ</span>
+                                    <span id="sim-vpn-badge" class="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400">BEZ TUNELU</span>
+                                </div>
+                                <h3 class="font-bold text-white text-base">mTLS Přihlášení & WireGuard Peer</h3>
+                                <p class="text-xs text-slate-400">Nginx ověří platnost certifikátu vůči CRL a FastAPI vygeneruje peer v rozhraní <code class="text-slate-200">wg0</code>.</p>
+                                
+                                <div id="sim-wg-info" class="hidden p-3 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-xs font-mono space-y-1 text-emerald-200">
+                                    <div>Peer IP: <span id="sim-wg-ip" class="text-white font-bold">10.98.0.6/32</span></div>
+                                    <div>PubKey: <span id="sim-wg-key" class="text-slate-300">xT9vB2...k8L=</span></div>
+                                    <div>Rozhraní: <span class="text-emerald-400">wg0 (AKTIVNÍ)</span></div>
+                                </div>
+
+                                <div id="sim-wg-revoked" class="hidden p-3 rounded-lg bg-rose-950/40 border border-rose-500/40 text-xs font-mono space-y-1 text-rose-200">
+                                    <div class="font-bold text-rose-400">⛔ TUNEL ODSTRANĚN</div>
+                                    <div>Webhook přijal revokaci a provedl:</div>
+                                    <div class="text-[11px] text-slate-300">wg set wg0 peer &lt;key&gt; remove</div>
+                                </div>
+                            </div>
+
+                            <button id="btn-sim-tunnel" onclick="simCreateTunnel()" disabled class="w-full py-2.5 px-4 rounded-lg bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 disabled:opacity-40 enabled:bg-emerald-600 enabled:hover:bg-emerald-500 enabled:text-white text-xs font-semibold transition cursor-pointer">
+                                Přihlásit přes mTLS & Vytvořit WG tunel
+                            </button>
+                        </div>
+
+                        <!-- Krok 3: Živý systémový log -->
+                        <div class="p-5 rounded-xl bg-black/80 border border-slate-800 flex flex-col justify-between">
+                            <div>
+                                <div class="flex items-center justify-between mb-2">
+                                    <span class="text-xs font-mono font-bold text-slate-400">3. SYSTÉMOVÝ LOG & KERNEL STAV</span>
+                                    <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                                </div>
+                                <div id="sim-logs" class="h-52 overflow-y-auto font-mono text-[11px] space-y-1.5 text-slate-300 pr-1">
+                                    <div class="text-slate-500">[system] Připraveno. Čekám na akci uživatele...</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SEKCE 10: PRAKTICKÁ VIDEO UKÁZKA FUNGOVÁNÍ SYSTÉMU -->
+                <section id="video-ukazka" class="rounded-2xl bg-cyber-900 border border-cyan-500/30 p-6 sm:p-8 shadow-2xl space-y-6">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                        <div>
+                            <span class="text-xs font-mono text-cyan-400 uppercase tracking-wider">Záznam z reálného nasazení • ZBK Projekt</span>
+                            <h2 class="text-2xl font-bold text-white mt-1">Praktická video ukázka fungování systému</h2>
+                            <p class="text-sm text-slate-400 mt-1">
+                                Kompletní průchod životním cyklem uživatele <code class="text-cyan-300">Karlík FEI</code> (sériové číslo <code class="text-amber-300">#1016</code>) od vydání certifikátu až po okamžité odpojení po revokaci.
+                            </p>
+                        </div>
+
+                        <!-- Tlačítko pro načtení lokálního souboru video_1.mp4 pokud běží izolovaně -->
+                        <div class="shrink-0">
+                            <label class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-mono text-cyan-300 border border-cyan-500/30 cursor-pointer transition">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/>
+                                </svg>
+                                <span>Načíst lokální video_1.mp4</span>
+                                <input type="file" accept="video/*" onchange="loadLocalVideoFile(event, 'doc-video-player')" class="hidden">
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
+                        <!-- HTML5 Video přehrávač -->
+                        <div class="lg:col-span-3 space-y-3">
+                            <div class="rounded-xl overflow-hidden border border-slate-700 bg-black shadow-xl">
+                                <video id="doc-video-player" controls class="w-full rounded-xl bg-black" preload="metadata">
+                                    <source src="video_1.mp4" type="video/mp4">
+                                    Váš prohlížeč nepodporuje přehrávání videa.
+                                </video>
+                            </div>
+                            <p class="text-xs text-slate-400 font-mono">
+                                Tip: Kliknutím na libovolnou kapitolu vpravo video okamžitě přeskočí na daný krok ukázky. Pokud spouštíte HTML mimo složku s <code class="text-slate-300">video_1.mp4</code>, nahrajte soubor tlačítkem vpravo nahoře.
+                            </p>
+                        </div>
+
+                        <!-- Interaktivní časové značky (Chapters) -->
+                        <div class="lg:col-span-2 p-4 rounded-xl bg-cyber-950/90 border border-slate-800 space-y-2">
+                            <div class="text-xs font-mono uppercase tracking-wider text-slate-400 pb-1 border-b border-slate-800/80 font-semibold">
+                                Kapitoly ukázky (Klikněte pro skok)
+                            </div>
+                            <div id="doc-video-chapters" class="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
+                                <!-- Kapitoly se vygenerují přes JS -->
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+            </main>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- REŽIM 2: PREZENTAČNÍ MÓD (SLIDY PRO OBHAJOBU)                         -->
+    <!-- ===================================================================== -->
+    <div id="presentation-view" class="hidden fixed inset-0 z-50 bg-cyber-950 bg-cyber-grid flex flex-col justify-between">
+        
+        <!-- Horní lišta prezentace -->
+        <div class="h-14 px-6 border-b border-slate-800/80 bg-cyber-900/90 backdrop-blur flex items-center justify-between shrink-0">
+            <div class="flex items-center gap-3">
+                <span class="px-2.5 py-1 rounded bg-cyan-500/15 text-cyan-400 font-mono text-xs font-bold border border-cyan-500/30">PREZENTACE PROJEKTU</span>
+                <span class="text-sm font-semibold text-white hidden sm:inline">Pokročilá konfigurace VPN pomocí WireGuard (jdu-spat.cz)</span>
+            </div>
+
+            <div class="flex items-center gap-4">
+                <span id="slide-counter" class="font-mono text-sm text-slate-300 font-semibold">1 / 10</span>
+                <button onclick="togglePresentationMode()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 flex items-center gap-1.5 transition cursor-pointer">
+                    <span>Ukončit prezentaci</span>
+                    <kbd class="px-1.5 py-0.5 text-[10px] font-mono bg-black/40 rounded">ESC</kbd>
+                </button>
+            </div>
+        </div>
+
+        <!-- Progress bar -->
+        <div class="w-full h-1 bg-slate-900 shrink-0">
+            <div id="slide-progress" class="h-full bg-gradient-to-r from-cyan-500 via-emerald-500 to-violet-500 transition-all duration-300" style="width: 10%"></div>
+        </div>
+
+        <!-- Hlavní plocha slidu -->
+        <div id="slide-stage" class="flex-1 overflow-y-auto flex items-center justify-center p-4 sm:p-8 lg:p-10">
+            <!-- Obsah slidu se dynamicky vykresluje přes JS -->
+        </div>
+
+        <!-- Spodní ovládací panel slidů -->
+        <div class="h-16 px-6 border-t border-slate-800/80 bg-cyber-900/90 backdrop-blur flex items-center justify-between shrink-0">
+            <div class="text-xs text-slate-400 hidden sm:block font-mono">
+                Ovládání: Šipky <kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-slate-200">←</kbd> <kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-slate-200">→</kbd> nebo <kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-slate-200">Mezerník</kbd>
+            </div>
+
+            <!-- Tečky navigace -->
+            <div id="slide-dots" class="flex items-center gap-2"></div>
+
+            <!-- Tlačítka Předchozí / Další -->
+            <div class="flex items-center gap-2">
+                <button id="btn-prev-slide" onclick="prevSlide()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-30 text-sm font-medium text-white transition cursor-pointer">
+                    ← Předchozí
+                </button>
+                <button id="btn-next-slide" onclick="nextSlide()" class="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-30 text-sm font-semibold text-white transition cursor-pointer">
+                    Další →
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL PRO ZVĚTŠENÍ DIAGRAMU                                           -->
+    <!-- ===================================================================== -->
+    <div id="diagram-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeDiagramModal(event)">
+        <div class="bg-white rounded-2xl max-w-6xl w-full max-h-[92vh] overflow-auto shadow-2xl border border-slate-600" onclick="event.stopPropagation()">
+            <div class="bg-slate-900 px-5 py-3 flex items-center justify-between sticky top-0 z-10">
+                <span id="modal-diagram-title" class="text-sm font-mono text-white font-semibold">Detailní pohled na diagram</span>
+                <button onclick="closeDiagramModal()" class="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer">Zavřít ✕</button>
+            </div>
+            <div id="modal-diagram-body" class="p-4 sm:p-6 bg-white"></div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- JAVASCRIPT LOGIKA (PREZENTACE, DIAGRAMY, SIMULÁTOR, VIDEO, IPERF)    -->
+    <!-- ===================================================================== -->
+    <script>
+        // ---------------------------------------------------------------------
+        // 0. DATA PRO VIDEO KAPITOLY & SUROVÉ VÝSTUPY IPERF3
+        // ---------------------------------------------------------------------
+        let customVideoBlobUrl = null;
+
+        const videoChapters = [
+            { time: 0,   label: '0:00', title: 'Úvod projektu ZBK (Jurásek Štěpán, Otahal Vojtěch)' },
+            { time: 5,   label: '0:05', title: 'Vytvoření certifikátu na ca.jdu-spat.cz (Karlík FIIT, #1016)' },
+            { time: 20,  label: '0:20', title: 'Stažení a import PKCS#12 (.p12) do certifikačního úložiště' },
+            { time: 35,  label: '0:35', title: 'mTLS autentizace na vpn.jdu-spat.cz a vygenerování WG peeru' },
+            { time: 55,  label: '0:55', title: 'Konfigurace a aktivace tunelu v klientovi WireGuard (10.98.0.6/32)' },
+            { time: 85,  label: '1:25', title: 'Ověření konektivity do intranetu (ping 10.88.0.1 -t)' },
+            { time: 98,  label: '1:38', title: 'Revokace certifikátu #1016 na CA a spuštění webhooku na VPN server' },
+            { time: 107, label: '1:47', title: 'Okamžitý výpadek spojení (Request timed out) a 400 Bad Request' }
+        ];
+
+        function renderVideoChapters(containerId, playerId) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+            container.innerHTML = videoChapters.map(ch => `
+                <button onclick="seekVideoTo('${playerId}', ${ch.time})" class="w-full text-left p-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/40 transition flex items-start gap-2.5 group cursor-pointer">
+                    <span class="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-400 font-mono text-[11px] font-bold shrink-0 group-hover:bg-cyan-500 group-hover:text-cyber-950 transition">${ch.label}</span>
+                    <span class="text-xs text-slate-300 group-hover:text-white leading-snug">${ch.title}</span>
+                </button>
+            `).join('');
+        }
+
+        function seekVideoTo(playerId, seconds) {
+            const video = document.getElementById(playerId);
+            if (!video) return;
+            video.currentTime = seconds;
+            video.play().catch(() => {});
+        }
+
+        function loadLocalVideoFile(event, targetPlayerId) {
+            const file = event.target.files[0];
+            if (!file) return;
+            if (customVideoBlobUrl) {
+                URL.revokeObjectURL(customVideoBlobUrl);
+            }
+            customVideoBlobUrl = URL.createObjectURL(file);
+            
+            // Aktualizace hlavního přehrávače i případného přehrávače v prezentaci
+            ['doc-video-player', 'pres-video-player'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.src = customVideoBlobUrl;
+                    el.load();
+                    if (id === targetPlayerId) {
+                        el.play().catch(() => {});
+                    }
+                }
+            });
+        }
+
+        const iperfRawLogs = {
+            1: `root@cazbk:/home/pc# iperf3 -c 10.10.0.55 -t 10 -O 5 -P 1
+Connecting to host 10.10.0.55, port 5201
+[  5] local 10.10.0.56 port 46678 connected to 10.10.0.55 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  94.0 MBytes   788 Mbits/sec    0   1.57 MBytes
+[  5]   1.00-2.00   sec  93.9 MBytes   787 Mbits/sec    0   1.59 MBytes
+[  5]   2.00-3.00   sec  93.9 MBytes   787 Mbits/sec    0   1.63 MBytes
+[  5]   3.00-4.00   sec  94.4 MBytes   792 Mbits/sec    0   1.67 MBytes
+[  5]   4.00-5.00   sec  94.4 MBytes   792 Mbits/sec    0   1.72 MBytes
+[  5]   5.00-6.00   sec  94.0 MBytes   789 Mbits/sec    0   1.76 MBytes
+[  5]   6.00-7.00   sec  95.6 MBytes   802 Mbits/sec    0   1.80 MBytes
+[  5]   7.00-8.00   sec  94.1 MBytes   790 Mbits/sec    0   1.83 MBytes
+[  5]   8.00-9.00   sec  95.4 MBytes   800 Mbits/sec    0   1.87 MBytes
+[  5]   9.00-10.00  sec  95.5 MBytes   801 Mbits/sec    0   1.91 MBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.00  sec   945 MBytes   793 Mbits/sec    0             sender
+[  5]   0.00-10.02  sec   947 MBytes   792 Mbits/sec                  receiver
+iperf Done.`,
+            2: `root@cazbk:/home/pc# iperf3 -c 10.98.0.2 -t 10 -O 5 -P 1
+Connecting to host 10.98.0.2, port 5201
+[  5] local 10.98.0.1 port 43150 connected to 10.98.0.2 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  78.1 MBytes   655 Mbits/sec    0   1.08 MBytes
+[  5]   1.00-2.00   sec  78.2 MBytes   656 Mbits/sec    0   1.09 MBytes
+[  5]   2.00-3.00   sec  79.1 MBytes   664 Mbits/sec    0   1.12 MBytes
+[  5]   3.00-4.00   sec  78.1 MBytes   655 Mbits/sec    0   1.16 MBytes
+[  5]   4.00-5.00   sec  77.8 MBytes   652 Mbits/sec    0   1.20 MBytes
+[  5]   5.00-6.00   sec  79.6 MBytes   668 Mbits/sec    0   1.23 MBytes
+[  5]   6.00-7.00   sec  78.4 MBytes   657 Mbits/sec    0   1.26 MBytes
+[  5]   7.00-8.00   sec  79.8 MBytes   669 Mbits/sec    0   1.30 MBytes
+[  5]   8.00-9.00   sec  79.1 MBytes   664 Mbits/sec    0   1.34 MBytes
+[  5]   9.00-10.00  sec  78.0 MBytes   654 Mbits/sec    0   1.38 MBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.00  sec   786 MBytes   659 Mbits/sec    0             sender
+[  5]   0.00-10.02  sec   787 MBytes   659 Mbits/sec                  receiver
+iperf Done.`,
+            3: `root@cazbk:/home/pc# iperf3 -c 10.98.0.2 -t 10 -O 5 -P 1
+Connecting to host 10.98.0.2, port 5201
+[  5] local 10.98.0.1 port 57678 connected to 10.98.0.2 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  78.9 MBytes   661 Mbits/sec    0   1.08 MBytes
+[  5]   1.00-2.00   sec  80.4 MBytes   674 Mbits/sec    0   1.14 MBytes
+[  5]   2.00-3.00   sec  79.2 MBytes   665 Mbits/sec    0   1.17 MBytes
+[  5]   3.00-4.00   sec  78.9 MBytes   662 Mbits/sec    0   1.19 MBytes
+[  5]   4.00-5.00   sec  79.8 MBytes   669 Mbits/sec    0   1.23 MBytes
+[  5]   5.00-6.00   sec  80.0 MBytes   671 Mbits/sec    0   1.27 MBytes
+[  5]   6.00-7.00   sec  82.0 MBytes   688 Mbits/sec    0   1.31 MBytes
+[  5]   7.00-8.00   sec  81.8 MBytes   686 Mbits/sec    0   1.36 MBytes
+[  5]   8.00-9.00   sec  78.9 MBytes   662 Mbits/sec    1   1.02 MBytes
+[  5]   9.00-10.00  sec  79.1 MBytes   664 Mbits/sec    0   1.13 MBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.00  sec   799 MBytes   670 Mbits/sec    1             sender
+[  5]   0.00-10.02  sec   800 MBytes   670 Mbits/sec                  receiver
+iperf Done.`
+        };
+
+        function switchIperfLog(num) {
+            const pre = document.getElementById('iperf-raw-output');
+            pre.innerHTML = `<code>${iperfRawLogs[num]}</code>`;
+            [1, 2, 3].forEach(i => {
+                const btn = document.getElementById(`btn-iperf-${i}`);
+                if (i === num) {
+                    btn.className = 'px-2.5 py-1 rounded text-[11px] font-mono font-semibold bg-cyan-500 text-cyber-950 cursor-pointer';
+                } else {
+                    btn.className = 'px-2.5 py-1 rounded text-[11px] font-mono font-semibold bg-slate-800 text-slate-300 hover:text-white cursor-pointer';
+                }
+            });
+        }
+
+        function copyActiveIperfLog(btn) {
+            copyCodeBlock('iperf-raw-output', btn);
+        }
+
+        // Inicializace kapitol po načtení DOM
+        document.addEventListener('DOMContentLoaded', () => {
+            renderVideoChapters('doc-video-chapters', 'doc-video-player');
+        });
+
+        // ---------------------------------------------------------------------
+        // 1. PŘEPÍNÁNÍ DIAGRAMŮ & MODAL
+        // ---------------------------------------------------------------------
+        let activeDiagram = 1;
+
+        function switchDiagram(num) {
+            activeDiagram = num;
+            const d1 = document.getElementById('diagram-1-container');
+            const d2 = document.getElementById('diagram-2-container');
+            const b1 = document.getElementById('btn-diag-1');
+            const b2 = document.getElementById('btn-diag-2');
+            const titleBar = document.getElementById('diagram-title-bar');
+
+            if (num === 1) {
+                d1.classList.remove('hidden');
+                d2.classList.add('hidden');
+                b1.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-cyan-500 text-cyber-950 transition cursor-pointer';
+                b2.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer';
+                titleBar.textContent = 'diagram_01_vytvoreni_a_pripojeni.svg';
+            } else {
+                d1.classList.add('hidden');
+                d2.classList.remove('hidden');
+                b2.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-500 text-white transition cursor-pointer';
+                b1.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition cursor-pointer';
+                titleBar.textContent = 'diagram_02_revokace_a_odpojeni.svg';
+            }
+        }
+
+        function openDiagramModal(specificNum = null) {
+            const target = specificNum || activeDiagram;
+            const modal = document.getElementById('diagram-modal');
+            const body = document.getElementById('modal-diagram-body');
+            const title = document.getElementById('modal-diagram-title');
+            
+            const sourceSvg = document.getElementById(target === 1 ? 'svg-diagram-1' : 'svg-diagram-2');
+            title.textContent = target === 1 
+                ? 'Diagram 1: Vytvoření certifikátu a připojení uživatele (Happy Path)' 
+                : 'Diagram 2: Revokace certifikátu a okamžité odpojení uživatele';
+            
+            body.innerHTML = sourceSvg.outerHTML;
+            modal.classList.remove('hidden');
+        }
+
+        function closeDiagramModal() {
+            document.getElementById('diagram-modal').classList.add('hidden');
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. PŘEPÍNÁNÍ ZÁLOŽEK KOMPONENT
+        // ---------------------------------------------------------------------
+        function switchComponentTab(tab) {
+            const tabVpn = document.getElementById('tab-vpn');
+            const tabCa = document.getElementById('tab-ca');
+            const contentVpn = document.getElementById('content-vpn');
+            const contentCa = document.getElementById('content-ca');
+
+            if (tab === 'vpn') {
+                tabVpn.className = 'px-4 py-3 text-sm font-semibold border-b-2 border-cyan-500 text-cyan-400 transition cursor-pointer';
+                tabCa.className = 'px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition cursor-pointer';
+                contentVpn.classList.remove('hidden');
+                contentCa.classList.add('hidden');
+            } else {
+                tabCa.className = 'px-4 py-3 text-sm font-semibold border-b-2 border-violet-500 text-violet-400 transition cursor-pointer';
+                tabVpn.className = 'px-4 py-3 text-sm font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition cursor-pointer';
+                contentCa.classList.remove('hidden');
+                contentVpn.classList.add('hidden');
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. KOPÍROVÁNÍ KÓDU (BEZPEČNÉ PRO IFRAME)
+        // ---------------------------------------------------------------------
+        function copyCodeBlock(elementId, btn) {
+            const text = document.getElementById(elementId).innerText;
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            try {
+                document.execCommand('copy');
+                const orig = btn.textContent;
+                btn.textContent = '✓ Zkopírováno';
+                btn.classList.add('text-emerald-400');
+                setTimeout(() => {
+                    btn.textContent = orig;
+                    btn.classList.remove('text-emerald-400');
+                }, 1800);
+            } catch (e) {
+                console.error('Copy failed', e);
+            }
+            document.body.removeChild(textarea);
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. INTERAKTIVNÍ SIMULÁTOR ŽIVOTNÍHO CYKLU
+        // ---------------------------------------------------------------------
+        let simState = {
+            certIssued: false,
+            tunnelActive: false,
+            revoked: false,
+            serial: '1016',
+            cn: 'Karlik FEI',
+            email: 'karlik.fei@jdu-spat.cz'
+        };
+
+        function removeDiacritics(str) {
+            return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        }
+
+        function addSimLog(source, msg, colorClass = 'text-slate-300') {
+            const logs = document.getElementById('sim-logs');
+            const time = new Date().toLocaleTimeString('cs-CZ', { hour12: false });
+            const line = document.createElement('div');
+            line.innerHTML = `<span class="text-slate-500">[${time}]</span> <span class="font-bold ${colorClass}">[${source}]</span> ${msg}`;
+            logs.appendChild(line);
+            logs.scrollTop = logs.scrollHeight;
+        }
+
+        function simIssueCert() {
+            const rawName = document.getElementById('sim-user-input').value.trim() || 'Karlík FEI';
+            const cleanName = removeDiacritics(rawName);
+            const emailPart = cleanName.toLowerCase().replace(/\s+/g, '.');
+            
+            simState.certIssued = true;
+            simState.revoked = false;
+            simState.tunnelActive = false;
+            simState.cn = cleanName;
+            simState.email = `${emailPart}@jdu-spat.cz`;
+            simState.serial = Math.floor(1010 + Math.random() * 8900).toString();
+
+            document.getElementById('sim-cn').textContent = simState.cn;
+            document.getElementById('sim-email').textContent = simState.email;
+            document.getElementById('sim-serial').textContent = `#${simState.serial}`;
+            document.getElementById('sim-cert-status').textContent = 'VALID';
+            document.getElementById('sim-cert-status').className = 'text-emerald-400 font-bold';
+            document.getElementById('sim-cert-info').classList.remove('hidden');
+
+            const badge = document.getElementById('sim-ca-badge');
+            badge.textContent = 'CERTIFIKÁT PLATNÝ';
+            badge.className = 'px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400';
+
+            document.getElementById('btn-sim-tunnel').disabled = false;
+            document.getElementById('btn-sim-revoke').disabled = false;
+            document.getElementById('sim-wg-revoked').classList.add('hidden');
+
+            addSimLog('CA', `OpenSSL podepsal certifikát CN="${simState.cn}" (Serial #${simState.serial})`, 'text-blue-400');
+            addSimLog('CA', `Exportováno do PKCS#12 (.p12) pro prohlížeč uživatele.`, 'text-blue-300');
+        }
+
+        function simCreateTunnel() {
+            if (!simState.certIssued || simState.revoked) return;
+            simState.tunnelActive = true;
+
+            const ipLast = Math.floor(2 + Math.random() * 250);
+            document.getElementById('sim-wg-ip').textContent = `10.98.0.${ipLast}/32`;
+            document.getElementById('sim-wg-info').classList.remove('hidden');
+            document.getElementById('sim-wg-revoked').classList.add('hidden');
+
+            const badge = document.getElementById('sim-vpn-badge');
+            badge.textContent = 'TUNEL AKTIVNÍ';
+            badge.className = 'px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400';
+
+            addSimLog('Nginx', `mTLS ověřeno: CN=${simState.cn}, Serial=#${simState.serial} (CRL OK)`, 'text-amber-400');
+            addSimLog('VPN-API', `Vygenerován WG klíč, alokována IP 10.98.0.${ipLast}/32, zapsáno do db.json`, 'text-emerald-400');
+            addSimLog('Kernel', `Spuštěno: wg set wg0 peer xT9vB2... allowed-ips 10.98.0.${ipLast}/32`, 'text-cyan-400');
+        }
+
+        function simRevokeCert() {
+            if (!simState.certIssued || simState.revoked) return;
+            simState.revoked = true;
+
+            document.getElementById('sim-cert-status').textContent = 'REVOKED';
+            document.getElementById('sim-cert-status').className = 'text-rose-400 font-bold';
+            const caBadge = document.getElementById('sim-ca-badge');
+            caBadge.textContent = 'REVOKOVÁNO';
+            caBadge.className = 'px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/20 text-rose-400';
+
+            document.getElementById('btn-sim-tunnel').disabled = true;
+            document.getElementById('btn-sim-revoke').disabled = true;
+
+            addSimLog('CA', `Certifikát #${simState.serial} revokován! Aktualizován veřejný /crl.pem`, 'text-rose-400');
+            addSimLog('Webhook', `POST https://vpn.jdu-spat.cz/api/revoke-webhook {"serial":"${simState.serial}"}`, 'text-amber-400');
+
+            setTimeout(() => {
+                if (simState.tunnelActive) {
+                    document.getElementById('sim-wg-info').classList.add('hidden');
+                    document.getElementById('sim-wg-revoked').classList.remove('hidden');
+                }
+                const vpnBadge = document.getElementById('sim-vpn-badge');
+                vpnBadge.textContent = 'ODPOJENO / ZAMÍTNUTO';
+                vpnBadge.className = 'px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/20 text-rose-400';
+
+                addSimLog('VPN-API', `Webhook přijat: odstranění peeru pro Serial #${simState.serial} z db.json`, 'text-rose-400');
+                addSimLog('Kernel', `Spuštěno: wg set wg0 peer xT9vB2... remove (Uživatel odpojen)`, 'text-rose-300');
+            }, 450);
+        }
+
+        function resetSimulator() {
+            simState = { certIssued: false, tunnelActive: false, revoked: false, serial: '1016', cn: '', email: '' };
+            document.getElementById('sim-cert-info').classList.add('hidden');
+            document.getElementById('sim-wg-info').classList.add('hidden');
+            document.getElementById('sim-wg-revoked').classList.add('hidden');
+            document.getElementById('sim-ca-badge').textContent = 'ČEKÁ NA VYDÁNÍ';
+            document.getElementById('sim-ca-badge').className = 'px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400';
+            document.getElementById('sim-vpn-badge').textContent = 'BEZ TUNELU';
+            document.getElementById('sim-vpn-badge').className = 'px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-400';
+            document.getElementById('btn-sim-tunnel').disabled = true;
+            document.getElementById('btn-sim-revoke').disabled = true;
+            document.getElementById('sim-logs').innerHTML = '<div class="text-slate-500">[system] Simulátor resetován. Připraveno...</div>';
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. PREZENTAČNÍ REŽIM (10 SLIDŮ PRO OBHAJOBU DLE ZADÁNÍ)
+        // ---------------------------------------------------------------------
+        let isPresentationMode = false;
+        let currentSlide = 0;
+
+        const slidesData = [
+            // SLIDE 1: Titulní slide
+            {
+                badge: 'PROJEKT ZBK • JDU-SPAT.CZ • AUTOŘI: JURÁSEK ŠTĚPÁN, OTAHAL VOJTĚCH',
+                title: 'Pokročilá konfigurace VPN pomocí WireGuard',
+                subtitle: 'Popis aplikace, tvorba testbedu, implementace scénářů 1:1 a N:1 a propojení PKI s VPN',
+                content: `
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 mt-8 text-left">
+                        <div class="p-5 rounded-xl bg-cyber-900/90 border border-cyan-500/30">
+                            <div class="text-cyan-400 font-mono text-xs mb-1">01 // APLIKACE</div>
+                            <div class="text-lg font-bold text-white">WireGuard & FastAPI</div>
+                            <div class="text-xs text-slate-400 mt-1">Automatizovaná správa tunelů</div>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900/90 border border-violet-500/30">
+                            <div class="text-violet-400 font-mono text-xs mb-1">02 // TESTBED</div>
+                            <div class="text-lg font-bold text-white">Scénáře 1:1 a N:1</div>
+                            <div class="text-xs text-slate-400 mt-1">Měření výkonu přes iperf3</div>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900/90 border border-emerald-500/30">
+                            <div class="text-emerald-400 font-mono text-xs mb-1">03 // PKI & MTLS</div>
+                            <div class="text-lg font-bold text-white">X.509 Certifikáty</div>
+                            <div class="text-xs text-slate-400 mt-1">Ověření vůči CA a CRL</div>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900/90 border border-rose-500/30">
+                            <div class="text-rose-400 font-mono text-xs mb-1">04 // REVOKACE</div>
+                            <div class="text-lg font-bold text-white">CA Revoke Webhook</div>
+                            <div class="text-xs text-slate-400 mt-1">Okamžité odpojení z jádra</div>
+                        </div>
+                    </div>
+                `
+            },
+            // SLIDE 2: Úvod a popis tématu
+            {
+                badge: '01 // ÚVOD A POPIS TÉMATU',
+                title: 'Bezpečný vzdálený přístup do firemního intranetu',
+                subtitle: 'Problém statických konfigurací vs. Zero-Trust řešení jdu-spat.cz',
+                content: `
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6 text-left">
+                        <div class="p-6 rounded-2xl bg-cyber-900 border border-slate-800 space-y-3">
+                            <h3 class="text-rose-400 font-bold text-lg">Problém statických VPN</h3>
+                            <ul class="text-sm sm:text-base text-slate-200 space-y-2.5">
+                                <li>• <b>Ruční správa klíčů:</b> Riziko úniku a neškálovatelnost</li>
+                                <li>• <b>Chybějící identita:</b> WireGuard zná jen veřejný klíč peeru</li>
+                                <li>• <b>Pomalá revokace:</b> Odpojení odcházejícího uživatele má prodlevu</li>
+                            </ul>
+                        </div>
+                        <div class="p-6 rounded-2xl bg-cyber-900 border border-emerald-500/30 space-y-3">
+                            <h3 class="text-emerald-400 font-bold text-lg">Zero-Trust řešení jdu-spat.cz</h3>
+                            <ul class="text-sm sm:text-base text-slate-200 space-y-2.5">
+                                <li>• <b>ca.jdu-spat.cz:</b> Vlastní OpenSSL certifikační autorita</li>
+                                <li>• <b>vpn.jdu-spat.cz:</b> mTLS portál pro generování tunelů</li>
+                                <li>• <b>Revoke Webhook:</b> Okamžité smazání peeru z jádra</li>
+                            </ul>
+                        </div>
+                    </div>
+                `
+            },
+            // SLIDE 3: Současný stav technologie WireGuard
+            {
+                badge: '02 // SOUČASNÝ STAV TECHNOLOGIE',
+                title: 'Proč moderní protokol WireGuard?',
+                subtitle: 'Architektonické výhody oproti OpenVPN a IPsec',
+                content: `
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mt-6 text-left">
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-slate-800">
+                            <h3 class="text-cyan-400 font-bold text-lg mb-1.5">⚡ Kernel Space (Linux &ge; 5.6)</h3>
+                            <p class="text-sm text-slate-300">Běh přímo v jádře OS bez přepínání kontextu do user-space → nízká latence a vysoká propustnost.</p>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-slate-800">
+                            <h3 class="text-emerald-400 font-bold text-lg mb-1.5">🔐 Curve25519 + ChaCha20-Poly1305</h3>
+                            <p class="text-sm text-slate-300">Pevně daná kryptografická sada (žádná cipher agility), hashování BLAKE2s a podpora PresharedKey.</p>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-slate-800">
+                            <h3 class="text-violet-400 font-bold text-lg mb-1.5">🛡️ Pouhých ~4 000 řádků kódu</h3>
+                            <p class="text-sm text-slate-300">Minimální útočná plocha a snadný bezpečnostní audit oproti stovkám tisíc řádků v OpenVPN/IPsec.</p>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-slate-800">
+                            <h3 class="text-amber-400 font-bold text-lg mb-1.5">👻 Cryptokey Routing & Stealth</h3>
+                            <p class="text-sm text-slate-300">Bezstavový UDP protokol – neautentizované pakety tiše zahazuje (neviditelný při skenování portů).</p>
+                        </div>
+                    </div>
+                `
+            },
+            // SLIDE 4: Současný stav: Existující nástroje vs vlastní řešení
+            {
+                badge: '02 // SOUČASNÝ STAV: EXISTUJÍCÍ NÁSTROJE',
+                title: 'Hotové nástroje vs. vlastní PKI řešení',
+                subtitle: 'Proč běžné open-source projekty nestačí pro podnikovou PKI infrastrukturu',
+                content: `
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mt-6 text-left">
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-slate-800">
+                            <div class="text-slate-400 font-mono text-xs mb-1">DOCKER WEB UI</div>
+                            <h3 class="text-lg font-bold text-white mb-2">wg-easy</h3>
+                            <ul class="text-sm text-slate-300 space-y-1.5">
+                                <li>• Jedno sdílené heslo</li>
+                                <li>• Bez X.509 certifikátů</li>
+                                <li>• Chybí napojení na CRL</li>
+                            </ul>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-slate-800">
+                            <div class="text-slate-400 font-mono text-xs mb-1">MESH OVERLAY</div>
+                            <h3 class="text-lg font-bold text-white mb-2">Tailscale / Headscale</h3>
+                            <ul class="text-sm text-slate-300 space-y-1.5">
+                                <li>• Vyžaduje vlastního klienta</li>
+                                <li>• Závislost na OAuth2 / OIDC</li>
+                                <li>• Bez nativní PKI revokace</li>
+                            </ul>
+                        </div>
+                        <div class="p-5 rounded-xl bg-emerald-950/30 border border-emerald-500/40">
+                            <div class="text-emerald-400 font-mono text-xs mb-1">NAŠE ŘEŠENÍ (JDU-SPAT.CZ)</div>
+                            <h3 class="text-lg font-bold text-white mb-2">PKI + mTLS + Webhook</h3>
+                            <ul class="text-sm text-emerald-200 space-y-1.5">
+                                <li>• Standardní WG klient</li>
+                                <li>• X.509 mTLS + CRL v Nginxu</li>
+                                <li>• Okamžitá revokace v jádře</li>
+                            </ul>
+                        </div>
+                    </div>
+                `
+            },
+            // SLIDE 5: Detailní popis technologie: Topologie 1:1 vs N:1 a FastAPI mikroslužby
+            {
+                badge: '03 // DETAILNÍ POPIS TECHNOLOGIE & TESTBED',
+                title: 'Topologie 1:1 vs. N:1 a FastAPI mikroslužby',
+                subtitle: 'Návrh testbedu a rozdělení systému na CA server a VPN portál',
+                content: `
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mt-6 text-left">
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-cyan-500/30 space-y-2">
+                            <div class="text-cyan-400 font-mono text-xs">TOPOLOGIE 1:1 & N:1</div>
+                            <h3 class="text-lg font-bold text-white">Scénáře v testbedu</h3>
+                            <ul class="text-sm text-slate-300 space-y-1.5">
+                                <li>• <b>1:1:</b> Přímý tunel (Site-to-Site)</li>
+                                <li>• <b>N:1:</b> Hub-and-Spoke pro klienty</li>
+                                <li>• Klienti fungují i za domácím NAT</li>
+                            </ul>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-blue-500/30 space-y-2">
+                            <div class="text-blue-400 font-mono text-xs">CA SERVER (FASTAPI)</div>
+                            <h3 class="text-lg font-bold text-white">ca.jdu-spat.cz</h3>
+                            <ul class="text-sm text-slate-300 space-y-1.5">
+                                <li>• OpenSSL PKI + export <code>.p12</code> / <code>.pem</code></li>
+                                <li>• Veřejné <code>/ca.crt</code> a <code>/crl.pem</code></li>
+                                <li>• POST webhook při revokaci</li>
+                            </ul>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-emerald-500/30 space-y-2">
+                            <div class="text-emerald-400 font-mono text-xs">VPN PORTÁL (FASTAPI)</div>
+                            <h3 class="text-lg font-bold text-white">vpn.jdu-spat.cz</h3>
+                            <ul class="text-sm text-slate-300 space-y-1.5">
+                                <li>• Nginx ověřuje mTLS + CRL</li>
+                                <li>• Dynamické <code>wg set wg0</code></li>
+                                <li>• Databáze <code>db.json</code> s <code>filelock</code></li>
+                            </ul>
+                        </div>
+                    </div>
+                `
+            },
+            // SLIDE 6: Praktická ukázka — Diagram 1
+            {
+                badge: '04 // PRAKTICKÁ UKÁZKA: VYDÁNÍ A PŘIPOJENÍ',
+                title: 'Diagram 1: Vydání certifikátu a připojení uživatele',
+                subtitle: 'Celý proces od administrátora CA až po navázání tunelu do intranetu (Happy Path)',
+                isDiagram: 1
+            },
+            // SLIDE 7: Praktická ukázka — Diagram 2
+            {
+                badge: '04 // PRAKTICKÁ UKÁZKA: REVOKACE A ODPOJENÍ',
+                title: 'Diagram 2: Revokace certifikátu a okamžité odpojení',
+                subtitle: 'Zneplatnění certifikátu na CA, odeslání webhooku a smazání peeru z jádra wg0',
+                isDiagram: 2
+            },
+            // SLIDE 8: Výkonnostní testování v testbedu (iperf3)
+            {
+                badge: '05 // VÝKONNOSTNÍ TESTOVÁNÍ V TESTBEDU',
+                title: 'Měření propustnosti pomocí iperf3',
+                subtitle: 'Příkaz: iperf3 -c <IP> -t 10 -O 5 -P 1 (10s čistý přenos po slow-startu)',
+                content: `
+                    <div class="mt-6 bg-cyber-900 rounded-2xl border border-slate-800 overflow-hidden text-left shadow-xl">
+                        <table class="w-full border-collapse text-sm sm:text-base">
+                            <thead>
+                                <tr class="bg-slate-900 border-b border-slate-800 text-xs font-mono uppercase text-slate-400">
+                                    <th class="p-4">Konfigurace testu</th>
+                                    <th class="p-4">Sender</th>
+                                    <th class="p-4">Receiver</th>
+                                    <th class="p-4">Retr</th>
+                                    <th class="p-4">Výkon vs. Baseline</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-800/80 text-slate-200">
+                                <tr>
+                                    <td class="p-4 font-bold text-white">1. Přímé spojení bez tunelu (10.10.0.55)</td>
+                                    <td class="p-4 font-mono text-cyan-400">793 Mbits/sec <span class="text-xs text-slate-400">(945 MB)</span></td>
+                                    <td class="p-4 font-mono text-cyan-400 font-bold">792 Mbits/sec <span class="text-xs text-slate-400">(947 MB)</span></td>
+                                    <td class="p-4 font-mono text-emerald-400">0</td>
+                                    <td class="p-4 font-mono">100.0 % (Baseline)</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-4 font-bold text-white">2. WireGuard (Soukromý + Veřejný klíč)</td>
+                                    <td class="p-4 font-mono text-violet-400">659 Mbits/sec <span class="text-xs text-slate-400">(786 MB)</span></td>
+                                    <td class="p-4 font-mono text-violet-400 font-bold">659 Mbits/sec <span class="text-xs text-slate-400">(787 MB)</span></td>
+                                    <td class="p-4 font-mono text-emerald-400">0</td>
+                                    <td class="p-4 font-mono text-violet-300">~83.1 % (režie ~16.9 %)</td>
+                                </tr>
+                                <tr class="bg-emerald-500/10">
+                                    <td class="p-4 font-bold text-emerald-300">3. WireGuard + Preshared Key (PSK)</td>
+                                    <td class="p-4 font-mono text-emerald-400">670 Mbits/sec <span class="text-xs text-slate-400">(799 MB)</span></td>
+                                    <td class="p-4 font-mono text-emerald-400 font-bold">670 Mbits/sec <span class="text-xs text-slate-400">(800 MB)</span></td>
+                                    <td class="p-4 font-mono text-amber-300">1</td>
+                                    <td class="p-4 font-mono text-emerald-300 font-bold">~84.5 % (0 % penalizace PSK)</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="text-sm text-slate-300 mt-4">
+                        <strong class="text-emerald-400">Hlavní závěr:</strong> WireGuard dosahuje ~84 % rychlosti linky a post-kvantová ochrana pomocí <code class="text-cyan-300">PresharedKey</code> nemá žádný negativní dopad na propustnost.
+                    </p>
+                `
+            },
+            // SLIDE 9: Vlastní názor, přínos k projektu, závěr a reference
+            {
+                badge: '06 // VLASTNÍ NÁZOR, PŘÍNOS, ZÁVĚR A REFERENCE',
+                title: 'Shrnutí projektu a odborné zdroje',
+                subtitle: 'Hodnocení bezpečnosti, vlastní přínos a použité standardy',
+                content: `
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 text-left">
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-violet-500/30 space-y-2">
+                            <h3 class="text-violet-400 font-bold text-base">💡 Vlastní názor & Přínos</h3>
+                            <ul class="text-xs sm:text-sm text-slate-300 space-y-1.5">
+                                <li>• Samotné klíče nestačí – propojení s PKI je pro firmy nezbytné</li>
+                                <li>• Webhook překonává zpoždění CRL cache</li>
+                                <li>• Normalizace CN (bez diakritiky), <code>filelock</code> a <code>iperf3</code> testbed</li>
+                            </ul>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-emerald-500/30 space-y-2">
+                            <h3 class="text-emerald-400 font-bold text-base">✅ Závěr & Další rozvoj</h3>
+                            <ul class="text-xs sm:text-sm text-slate-300 space-y-1.5">
+                                <li>• Funkční Zero-Trust VPN s 0s výpadkem při změnách</li>
+                                <li>• Odpojení revokovaného klienta do 1 sekundy</li>
+                                <li>• Rozvoj: OCSP v reálném čase, rotace klíčů, nftables role</li>
+                            </ul>
+                        </div>
+                        <div class="p-5 rounded-xl bg-cyber-900 border border-cyan-500/30 space-y-2">
+                            <h3 class="text-cyan-400 font-bold text-base">📚 Reference</h3>
+                            <ul class="text-xs sm:text-sm text-slate-300 space-y-1.5">
+                                <li>• <b>Donenfeld (2017):</b> <i>WireGuard: Next Generation Kernel Network Tunnel</i></li>
+                                <li>• <b>RFC 5280:</b> X.509 PKI & CRL Profile</li>
+                                <li>• <b>Dokumentace:</b> Nginx SSL, FastAPI, OpenSSL, iperf3</li>
+                            </ul>
+                        </div>
+                    </div>
+                `
+            },
+            // SLIDE 10: Praktická video ukázka
+            {
+                badge: '07 // PRAKTICKÁ VIDEO UKÁZKA (ZBK PROJEKT)',
+                title: 'Živá demonstrace: Vydání certifikátu až po revokaci',
+                subtitle: 'Záznam reálného testu (Karlík FEI, #1016) s interaktivními kapitolami',
+                isVideo: true
+            }
+        ];
+
+        function renderSlide() {
+            const slide = slidesData[currentSlide];
+            const stage = document.getElementById('slide-stage');
+            const counter = document.getElementById('slide-counter');
+            const progress = document.getElementById('slide-progress');
+            const dotsContainer = document.getElementById('slide-dots');
+
+            counter.textContent = `${currentSlide + 1} / ${slidesData.length}`;
+            progress.style.width = `${((currentSlide + 1) / slidesData.length) * 100}%`;
+
+            document.getElementById('btn-prev-slide').disabled = currentSlide === 0;
+            document.getElementById('btn-next-slide').disabled = currentSlide === slidesData.length - 1;
+
+            // Tečky
+            dotsContainer.innerHTML = slidesData.map((_, idx) => `
+                <button onclick="goToSlide(${idx})" class="h-2 rounded-full transition-all cursor-pointer ${idx === currentSlide ? 'w-6 bg-cyan-400' : 'w-2 bg-slate-700 hover:bg-slate-500'}"></button>
+            `).join('');
+
+            // Vykreslení obsahu slidu
+            let bodyHtml = '';
+            if (slide.isDiagram) {
+                const svgSource = document.getElementById(slide.isDiagram === 1 ? 'svg-diagram-1' : 'svg-diagram-2').outerHTML;
+                bodyHtml = `
+                    <div class="mt-4 bg-white rounded-xl p-2 sm:p-4 shadow-2xl border border-slate-700 max-w-4xl mx-auto diagram-wrapper">
+                        ${svgSource}
+                    </div>
+                `;
+            } else if (slide.isVideo) {
+                const videoSrc = customVideoBlobUrl || 'video_1.mp4';
+                bodyHtml = `
+                    <div class="grid grid-cols-1 lg:grid-cols-5 gap-5 mt-5 text-left items-start">
+                        <div class="lg:col-span-3 space-y-2">
+                            <div class="rounded-xl overflow-hidden border border-slate-700 bg-black shadow-2xl">
+                                <video id="pres-video-player" controls class="w-full rounded-xl bg-black max-h-[380px]" preload="metadata" src="${videoSrc}">
+                                    Váš prohlížeč nepodporuje přehrávání videa.
+                                </video>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono text-cyan-300 border border-cyan-500/30 cursor-pointer">
+                                    <span>📂 Načíst video_1.mp4</span>
+                                    <input type="file" accept="video/*" onchange="loadLocalVideoFile(event, 'pres-video-player')" class="hidden">
+                                </label>
+                                <button onclick="togglePresentationMode(); document.getElementById('simulator').scrollIntoView({behavior:'smooth'});" class="px-4 py-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 text-cyber-950 font-bold text-xs cursor-pointer">
+                                    Otevřít živý simulátor →
+                                </button>
+                            </div>
+                        </div>
+                        <div id="pres-video-chapters" class="lg:col-span-2 p-3.5 rounded-xl bg-cyber-900 border border-slate-800 space-y-1.5 max-h-[380px] overflow-y-auto">
+                        </div>
+                    </div>
+                `;
+            } else {
+                bodyHtml = slide.content;
+            }
+
+            stage.innerHTML = `
+                <div class="max-w-5xl w-full text-center slide-enter my-auto">
+                    <span class="inline-block px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 font-mono text-xs mb-3">
+                        ${slide.badge}
+                    </span>
+                    <h2 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white tracking-tight leading-tight">
+                        ${slide.title}
+                    </h2>
+                    <p class="text-slate-400 text-sm sm:text-lg max-w-3xl mx-auto mt-3">
+                        ${slide.subtitle}
+                    </p>
+                    ${bodyHtml}
+                </div>
+            `;
+
+            if (slide.isVideo) {
+                renderVideoChapters('pres-video-chapters', 'pres-video-player');
+            }
+        }
+
+        function togglePresentationMode() {
+            isPresentationMode = !isPresentationMode;
+            const presView = document.getElementById('presentation-view');
+            
+            if (isPresentationMode) {
+                presView.classList.remove('hidden');
+                document.body.classList.add('presentation-active');
+                renderSlide();
+            } else {
+                presView.classList.add('hidden');
+                document.body.classList.remove('presentation-active');
+            }
+        }
+
+        function nextSlide() {
+            if (currentSlide < slidesData.length - 1) {
+                currentSlide++;
+                renderSlide();
+            }
+        }
+
+        function prevSlide() {
+            if (currentSlide > 0) {
+                currentSlide--;
+                renderSlide();
+            }
+        }
+
+        function goToSlide(index) {
+            currentSlide = index;
+            renderSlide();
+        }
+
+        // Klávesové zkratky
+        document.addEventListener('keydown', (e) => {
+            // Ignorovat zkratky při psaní do inputu
+            if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') {
+                return;
+            }
+
+            if (e.key.toLowerCase() === 'p') {
+                togglePresentationMode();
+            } else if (e.key === 'Escape') {
+                if (!document.getElementById('diagram-modal').classList.contains('hidden')) {
+                    closeDiagramModal();
+                } else if (isPresentationMode) {
+                    togglePresentationMode();
+                }
+            } else if (isPresentationMode) {
+                if (e.key === 'ArrowRight' || e.key === ' ') {
+                    e.preventDefault();
+                    nextSlide();
+                } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    prevSlide();
+                }
+            }
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,236 @@
+\documentclass[11pt, a4paper]{article}
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[czech, english, bidi=basic, provide=*]{babel}
+\babelprovide[import, onchar=ids fonts]{english}
+\babelfont{rm}{Noto Sans}
+\babelfont{tt}{Noto Sans Mono}
+\usepackage{enumitem}
+\setlist[itemize]{label=-}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\definecolor{primary}{HTML}{0E7490}
+\definecolor{secondary}{HTML}{0F172A}
+\definecolor{muted}{HTML}{475569}
+\definecolor{codebg}{HTML}{F8FAFC}
+\definecolor{codeborder}{HTML}{CBD5E1}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=primary,
+    urlcolor=primary,
+    pdftitle={Pokročilá konfigurace VPN pomocí WireGuard},
+    pdfauthor={Jurásek Štěpán, Otahal Vojtěch}
+}
+
+\lstset{
+    basicstyle=\ttfamily\footnotesize,
+    backgroundcolor=\color{codebg},
+    frame=single,
+    rulecolor=\color{codeborder},
+    breaklines=true,
+    columns=fullflexible,
+    keepspaces=true,
+    xleftmargin=4pt,
+    xrightmargin=4pt,
+    aboveskip=8pt,
+    belowskip=8pt
+}
+
+\title{\textcolor{secondary}{\textbf{Pokročilá konfigurace VPN pomocí WireGuard}}\\
+\large Popis aplikace, tvorba testbedu, implementace scénářů 1:1 a N:1 a propojení PKI s VPN (\texttt{jdu-spat.cz})}
+\author{Autoři: Jurásek Štěpán, Otahal Vojtěch\\Projekt ZBK}
+\date{Prosinec 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Tento dokument popisuje návrh, implementaci a ověření pokročilého řešení virtuální privátní sítě (VPN) založeného na protokolu WireGuard v prostředí \texttt{jdu-spat.cz}. Cílem projektu bylo vytvořit izolovaný testbed, otestovat topologie propojení 1:1 a N:1, provést výkonnostní měření propustnosti pomocí nástroje \texttt{iperf3} a propojit vlastní certifikační autoritu (\texttt{ca.jdu-spat.cz}) s VPN portálem (\texttt{vpn.jdu-spat.cz}). Výsledný systém zajišťuje autentizaci uživatelů pomocí klientských certifikátů X.509 (mTLS) a okamžité odstranění VPN tunelu z jádra operačního systému při revokaci certifikátu skrze zabezpečený webhook.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Úvod a charakteristika protokolu WireGuard}
+
+Tradiční VPN protokoly, jako jsou OpenVPN nebo IPsec, se vyznačují vysokou složitostí konfigurace, rozsáhlou kódovou základnou a vyjednáváním kryptografických sad (tzv. \textit{cipher agility}), což zvětšuje útočnou plochu a komplikuje bezpečnostní audit. Protokol WireGuard přináší moderní přístup k síťovým tunelům na 3. vrstvě (L3) modelu ISO/OSI.
+
+Hlavní architektonické pilíře protokolu WireGuard zvoleného pro tento projekt zahrnují:
+\begin{itemize}
+    \item \textbf{Běh v prostoru jádra (Kernel Space):} WireGuard je integrovanou součástí linuxového jádra od verze 5.6. Odpadá tím režie spojená s přepínáním kontextu mezi uživatelským a jaderným prostorem (na rozdíl od OpenVPN), což vede k výrazně vyšší propustnosti a nižší latenci.
+    \item \textbf{Pevně daná moderní kryptografie:} Protokol nepoužívá vyjednávání šifer. Využívá výhradně výměnu klíčů \textbf{Curve25519} (ECDH), autentizované šifrování \textbf{ChaCha20-Poly1305}, hashovací funkci \textbf{BLAKE2s}, funkci \textbf{SipHash24} pro hashovací tabulky a volitelný symetrický klíč (\texttt{PresharedKey}) pro post-kvantovou odolnost.
+    \item \textbf{Minimalismus a auditovatelnost:} Implementace v jádře čítá přibližně 4\,000 řádků kódu, což umožňuje snadnou verifikaci bezpečnosti oproti stovkám tisíc řádků u starších řešení.
+    \item \textbf{Cryptokey Routing a neviditelnost (Stealth):} WireGuard komunikuje přes bezstavový protokol UDP (výchozí port 51820). Pakety bez platné autentizace tiše zahazuje a neodpovídá na skenování portů. Směrování je vázáno přímo na veřejný kryptografický klíč protistrany (\texttt{AllowedIPs}).
+\end{itemize}
+
+\section{Topologie spojení: 1:1 vs. N:1}
+
+WireGuard nerozlišuje striktně mezi rolemi klienta a serveru -- každý komunikační uzel je definován jako \textit{Peer} se svým veřejným klíčem, koncovým bodem (Endpoint) a seznamem povolených IP adres. Způsob konfigurace však určuje celkovou síťovou topologii testbedu:
+
+\begin{table}[h!]
+\centering
+\caption{Porovnání síťových topologií implementovaných v testbedu}
+\vspace{4pt}
+\begin{tabularx}{\textwidth}{>{\bfseries}lXX}
+\toprule
+Parametr & Topologie 1:1 (Point-to-Point) & Topologie N:1 (Hub-and-Spoke) \\
+\midrule
+Charakteristika & Přímé propojení přesně dvou uzlů (např. dvě pobočky nebo dva servery v testbedu \texttt{10.98.0.1} a \texttt{10.98.0.2}). & Centrální VPN brána (\textit{Hub}) s veřejnou IP adresou a $N$ koncových klientů (\textit{Spokes}). \\
+Směrování & Přímý přenos mezi oběma peery bez prostředníka. & Centrální server směruje provoz klientů do interní sítě intranetu (\texttt{10.88.0.0/24}). \\
+Škálovatelnost & Nízká pro koncové uživatele; pro propojení $N$ uzlů každý s každým je nutné spravovat $N(N-1)/2$ spojení. & Vysoká; každý klient zná pouze veřejný klíč centrálního serveru a může být umístěn za překladem adres (NAT). \\
+Použití v projektu & Měření čisté propustnosti tunelu v testbedu pomocí \texttt{iperf3}. & Produkční architektura portálu \texttt{vpn.jdu-spat.cz} pro vzdálené zaměstnance. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Analýza existujících nástrojů vs. vlastní řešení}
+
+Před návrhem vlastní infrastruktury byly analyzovány dostupné open-source nástroje pro správu WireGuard sítí:
+
+\begin{table}[h!]
+\centering
+\caption{Srovnání existujících nástrojů s navrženým řešením \texttt{jdu-spat.cz}}
+\vspace{4pt}
+\begin{tabularx}{\textwidth}{>{\bfseries}lXX}
+\toprule
+Řešení & Silné stránky & Omezení pro podnikovou PKI \\
+\midrule
+wg-easy & Jednoduché webové rozhraní v kontejneru Docker, rychlé generování konfigurací a QR kódů. & Přístup chráněn pouze jedním sdíleným heslem. Postrádá autentizaci klientskými certifikáty (mTLS) i napojení na revokační seznamy (CRL). \\
+Tailscale / Headscale & Pokročilá mesh topologie s automatickým průchodem přes NAT a napojením na OAuth2 / OIDC. & Vyžaduje instalaci vlastního proprietárního klienta (nelze využít čistý standardní WireGuard) a nepodporuje přímou X.509 CRL revokaci. \\
+Firezone / Netmaker & Komplexní platformy pro řízení přístupů v rozsáhlých sítích. & Vysoká provozní komplexita bez přímého lehkého napojení na vlastní OpenSSL autoritu. \\
+Naše řešení (\texttt{jdu-spat.cz}) & Plná kompatibilita se standardním klientem WireGuard, lehký Python/FastAPI stack. & Přímá integrace vlastní CA, obousměrné TLS (mTLS) na reverzní proxy Nginx a okamžitá revokace tunelu přes HTTP webhook. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Architektura propojení PKI a WireGuard}
+
+Systém je rozdělen do dvou nezávislých serverových komponent, které spolu komunikují pomocí standardů X.509 (RFC 5280) a zabezpečeného REST API:
+
+\begin{enumerate}
+    \item \textbf{Vydání klientského certifikátu (\texttt{ca.jdu-spat.cz}):} Administrátor zadá jméno a příjmení zaměstnance. Backend provede normalizaci řetězce odstraněním diakritiky pro pole Common Name (\texttt{CN}), vygeneruje soukromý klíč a podepíše certifikát interní certifikační autoritou OpenSSL. Uživatel obdrží balíček ve formátu PKCS\#12 (\texttt{.p12}) nebo PEM.
+    \item \textbf{mTLS autentizace na VPN portálu (\texttt{vpn.jdu-spat.cz}):} Uživatel importuje certifikát do operačního systému či prohlížeče a přistoupí na VPN portál. Reverzní proxy Nginx ověří platnost klientského certifikátu vůči kořenovému certifikátu CA (\texttt{ca.crt}) a revokačnímu seznamu (\texttt{crl.pem}). Po úspěšném ověření předá identitu (\texttt{CN} a sériové číslo) v HTTP hlavičkách backendu.
+    \item \textbf{Dynamická alokace VPN tunelu:} Aplikace vygeneruje pár klíčů WireGuard (\texttt{wg genkey} / \texttt{wg pubkey}), přidělí volnou IP adresu z adresního rozsahu VPN, uloží záznam do databáze \texttt{db.json} a aktivuje peer přímo v jádře příkazem \texttt{wg set wg0 peer ...} bez přerušení spojení ostatních uživatelů.
+    \item \textbf{Revokace certifikátu a okamžité odpojení:} Pokud administrátor na CA serveru revokuje certifikát uživatele, OpenSSL okamžitě přegeneruje soubor \texttt{crl.pem} a backend odešle HTTP POST požadavek na webhook VPN serveru (\texttt{/api/revoke-webhook}). VPN portál vyhledá příslušný peer podle sériového čísla certifikátu a okamžitě jej odstraní z aktivního rozhraní \texttt{wg0} i z databáze.
+\end{enumerate}
+
+\section{Dokumentace aplikačních komponent}
+
+Obě aplikace jsou implementovány v jazyce Python s využitím asynchronního frameworku \textbf{FastAPI}.
+
+\subsection{VPN Portál (\texttt{vpn.jdu-spat.cz})}
+Hlavní soubor \texttt{main.py} zajišťuje webové rozhraní pro uživatele, komunikaci s nástroji \texttt{wireguard-tools} a příjem revokačních událostí:
+\begin{itemize}
+    \item \textbf{Správa rozhraní \texttt{wg0}:} Využívá omezená oprávnění \texttt{sudo} výhradně pro binární soubor \texttt{/usr/bin/wg}. Při startu služby provede kompletní resynchronizaci stavu jaderného rozhraní podle perzistentního úložiště \texttt{db.json}.
+    \item \textbf{Atomický zápis a souborové zámky:} Souběžný přístup k souboru \texttt{db.json} při současném přihlašování více klientů nebo zpracování webhooku je ošetřen pomocí knihovny \texttt{filelock} (\texttt{db.json.lock}).
+    \item \textbf{Webhook endpoint \texttt{/api/revoke-webhook}:} Přijímá JSON zprávu se sériovým číslem revokovaného certifikátu, odstraní peer z rozhraní \texttt{wg0} (\texttt{wg set wg0 peer <pubkey> remove}) a smaže záznam z databáze.
+\end{itemize}
+
+\subsection{Certifikační autorita (\texttt{ca.jdu-spat.cz})}
+Aplikace je postavena na Pythonu 3.12 a správci balíčků \texttt{uv}. Modul \texttt{ca\_manager.py} zapouzdřuje volání nástroje \texttt{openssl}:
+\begin{itemize}
+    \item \textbf{Normalizace identity:} Ze vstupu s diakritikou (např. \textit{Karlík FEI} nebo \textit{Jiří Novák}) vytváří ASCII podobu pro \texttt{CN} (\texttt{Karlik FEI}) a e-mailovou adresu v rozšíření Subject Alternative Name (\texttt{karlik.fei@jdu-spat.cz}). Tím zabraňuje poškození znakové sady při předávání hlaviček v Nginxu.
+    \item \textbf{Distribuční body PKI:} Poskytuje veřejné endpointy \texttt{/ca.crt} pro stažení kořenového certifikátu a \texttt{/crl.pem} pro stažení aktuálního seznamu odvolaných certifikátů dle RFC 5280.
+    \item \textbf{Integrační testy:} Součástí repozitáře je testovací sada \texttt{test\_caserver.py}, která automatizovaně ověřuje celý životní cyklus certifikátu od vystavení přes export až po revokaci.
+\end{itemize}
+
+\section{Konfigurace Nginx mTLS a REST API rozhraní}
+
+Klíčovým bezpečnostním prvkem je konfigurace reverzní proxy Nginx před VPN portálem, která vynucuje klientský certifikát a kontroluje jej vůči CRL:
+
+\begin{lstlisting}[caption={Konfigurace mTLS a předávání hlaviček v Nginx}]
+# Korenovy certifikat interní CA (stazeny z /ca.crt)
+ssl_client_certificate /data/custom_ssl/ca.cer;
+ssl_verify_client on;
+
+# Overovani odvolanych certifikatu vuci CRL (stazeno z /crl.pem)
+ssl_crl /data/custom_ssl/crl.pem;
+
+# Predani overene identity do FastAPI aplikace
+proxy_set_header X-SSL-Client-Verify $ssl_client_verify;
+proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;
+proxy_set_header X-SSL-Client-Serial $ssl_client_serial;
+\end{lstlisting}
+
+Při revokaci certifikátu odešle CA server na endpoint \texttt{POST /api/revoke-webhook} následující datovou strukturu:
+
+\begin{lstlisting}[caption={JSON payload revokačního webhooku}]
+{
+  "serial_number": "1016",
+  "serial": "1016",
+  "status": "revoked",
+  "revoked_at": "2026-12-01T19:45:00Z",
+  "ca": "jdu-spat CA"
+}
+\end{lstlisting}
+
+\begin{table}[h!]
+\centering
+\caption{Přehled hlavních REST API endpointů CA serveru}
+\vspace{4pt}
+\begin{tabularx}{\textwidth}{llXl}
+\toprule
+Metoda & Endpoint & Popis funkce & Autentizace \\
+\midrule
+\texttt{GET} & \texttt{/ca.crt} & Stažení veřejného kořenového CA certifikátu & Veřejné \\
+\texttt{GET} & \texttt{/crl.pem} & Stažení aktuálního CRL seznamu (RFC 5280) & Veřejné \\
+\texttt{POST} & \texttt{/api/certificates} & Vystavení nového uživatelského certifikátu & Bearer / Session \\
+\texttt{GET} & \texttt{/api/certificates/\{serial\}/download} & Export balíčku (\texttt{?format=p12|pem|cert|key}) & Bearer / Session \\
+\texttt{POST} & \texttt{/api/certificates/\{serial\}/revoke} & Revokace certifikátu, aktualizace CRL a webhook & Bearer / Session \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Výkonnostní testování v testbedu (\texttt{iperf3})}
+
+Pro ověření přenosové rychlosti a kryptografické režie tunelu WireGuard bylo provedeno měření v izolovaném testbedu pomocí nástroje \texttt{iperf3}. Testy probíhaly příkazem:
+\begin{center}
+\texttt{iperf3 -c <cilova\_IP> -t 10 -O 5 -P 1}
+\end{center}
+Parametr \texttt{-O 5} vynechává prvních 5 sekund přenosu (fáze TCP slow-start), následně je měřeno 10 sekund čistého datového toku v jednom TCP vlákně (\texttt{-P 1}).
+
+\begin{table}[h!]
+\centering
+\caption{Výsledky měření propustnosti v testbedu pomocí \texttt{iperf3}}
+\vspace{4pt}
+\begin{tabularx}{\textwidth}{>{\bfseries}lccccc}
+\toprule
+Scénář měření & Trasa & Sender & Receiver & Retr & Podíl kapacity \\
+\midrule
+1. Přímé spojení bez tunelu & \texttt{10.10.0.56} $\rightarrow$ \texttt{10.10.0.55} & 793 Mbits/s & 792 Mbits/s & 0 & 100.0\,\% \\
+2. WireGuard (Privátní + Veřejný klíč) & \texttt{10.98.0.1} $\rightarrow$ \texttt{10.98.0.2} & 659 Mbits/s & 659 Mbits/s & 0 & 83.1\,\% \\
+3. WireGuard + Preshared Key (PSK) & \texttt{10.98.0.1} $\rightarrow$ \texttt{10.98.0.2} & 670 Mbits/s & 670 Mbits/s & 1 & 84.5\,\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Vyhodnocení naměřených dat}
+\begin{itemize}
+    \item \textbf{Kryptografická a hlavičková režie:} Oproti nešifrovanému spojení (792\,Mbits/s) dosahuje šifrovaný tunel WireGuard propustnosti 659--670\,Mbits/s. Režie ve výši přibližně 15,5--16,9\,\% je způsobena zapouzdřením paketů do UDP datagramů (zmenšení efektivního MTU) a výpočetní režií šifry ChaCha20-Poly1305.
+    \item \textbf{Vliv Preshared Key (PSK):} Přidání symetrického předsdíleného klíče nevykazuje žádnou výkonnostní penalizaci (naměřený rozdíl 11\,Mbits/s spadá do běžné statistické odchylky síťového provozu). Symetrický klíč se totiž uplatňuje pouze při výměně relačních klíčů (handshake) každé 2 minuty, nikoliv při šifrování jednotlivých datových paketů.
+\end{itemize}
+
+\section{Závěr a přínos projektu}
+
+Navržené řešení úspěšně spojuje vysoký výkon a jednoduchost moderního protokolu WireGuard s podnikovými požadavky na správu identit pomocí infrastruktury veřejných klíčů (PKI). Oproti běžným open-source nástrojům přináší systém \texttt{jdu-spat.cz} plnou automatizaci životního cyklu přístupu -- od bezproblémového vydání certifikátu s ošetřením znakové sady až po okamžité odpojení uživatele z jádra operačního systému při revokaci certifikátu.
+
+Možným směrem dalšího rozvoje je nasazení OCSP responderu v reálném čase přímo v Nginxu, automatická rotace klíčů WireGuard a granulární řízení přístupu k jednotlivým službám v intranetu pomocí pravidel \texttt{nftables}.
+
+\begin{thebibliography}{9}
+\bibitem{donenfeld2017}
+DONENFELD, Jason A. \textit{WireGuard: Next Generation Kernel Network Tunnel}. In: Network and Distributed System Security Symposium (NDSS). 2017.
+
+\bibitem{rfc5280}
+COOPER, David, et al. \textit{Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile}. RFC 5280, IETF, 2008.
+
+\bibitem{wireguard_docs}
+WireGuard Official Documentation. \textit{Protocol \& Cryptography Specification}. Dostupné z: \url{https://www.wireguard.com/protocol/}
+\end{thebibliography}
+
+\end{document}
