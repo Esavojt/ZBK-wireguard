@@ -11,7 +11,7 @@
 \usepackage{booktabs}
 \usepackage{tabularx}
 \usepackage{array}
-\usepackage{fvextra}
+\usepackage{minted}
 \usepackage[hidelinks]{hyperref}
 
 \hypersetup{
@@ -19,7 +19,7 @@
     pdfauthor={Jurásek Štěpán, Otahal Vojtěch}
 }
 
-\fvset{
+\setminted{
     fontsize=\footnotesize,
     breaklines=true,
     breakanywhere=true,
@@ -161,7 +161,7 @@ CA server je realizován v adresáři \texttt{caserver/} nad jazykem \textbf{Pyt
 \subsection{Adresářová struktura a závislosti (\texttt{pyproject.toml})}
 
 \paragraph*{Struktura modulu \texttt{caserver/}:}
-\begin{Verbatim}
+\begin{minted}{bash}
 caserver/
 |-- pyproject.toml   # Závislosti pro uv
 |-- .env.example     # Vzorová konfigurace
@@ -175,10 +175,10 @@ caserver/
     |-- index.txt, serial, crlnumber
     |-- certs/  keys/  bundles/  p12/
     \-- crl/crl.pem
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{Soubor \texttt{caserver/pyproject.toml}:}
-\begin{Verbatim}
+\begin{minted}{toml}
 [project]
 name = "caserver"
 version = "0.1.0"
@@ -191,14 +191,14 @@ dependencies = [
 ]
 [project.scripts]
 caserver = "main:start"
-\end{Verbatim}
+\end{minted}
 
 \subsection{Konfigurace prostředí (\texttt{.env} a \texttt{config.py})}
 
 Nastavení CA serveru se načítá automaticky ze souboru \texttt{.env} pomocí \texttt{python-dotenv} a validuje přes \texttt{Settings(BaseModel)}. Pro produkční propojení s VPN portálem se nastavuje \texttt{VPN\_REVOKE\_URL} na endpoint \texttt{https://vpn.jdu-spat.cz/api/revoke-webhook} (výchozí v \texttt{config.py} je \texttt{/revoke}).
 
 \paragraph*{\texttt{caserver/.env.example} (produkční úprava):}
-\begin{Verbatim}
+\begin{minted}{bash}
 ADMIN_PASSWORD=admin123
 SECRET_KEY=tajne-heslo-v-produkci
 HOST=0.0.0.0
@@ -214,10 +214,10 @@ VPN_WEBHOOK_SECRET=silne-tajemstvi
 VPN_WEBHOOK_TIMEOUT=4.0
 OCSP_URL=https://ca.jdu-spat.cz/ocsp
 OCSP_NDAYS=7
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{\texttt{caserver/config.py} -- třída \texttt{Settings}:}
-\begin{Verbatim}
+\begin{minted}{python}
 load_dotenv(BASE_DIR / ".env")
 class Settings(BaseModel):
     admin_password: str = os.getenv("ADMIN_PASSWORD", "admin123")
@@ -236,14 +236,14 @@ class Settings(BaseModel):
     vpn_revoke_url: str = os.getenv("VPN_REVOKE_URL", "https://vpn.jdu-spat.cz/revoke")
     vpn_webhook_secret: str = os.getenv("VPN_WEBHOOK_SECRET", "")
     vpn_webhook_timeout: float = float(os.getenv("VPN_WEBHOOK_TIMEOUT", "4.0"))
-\end{Verbatim}
+\end{minted}
 
 \subsection{Automaticky generovaná konfigurace OpenSSL (\texttt{openssl.cnf})}
 
 Při inicializaci \texttt{CAManager} vygeneruje \texttt{ca/openssl.cnf}. Profil \texttt{[ usr\_cert ]} přiřazuje rozšíření \texttt{clientAuth} (nutné pro mTLS) a \texttt{authorityInfoAccess} s adresou OCSP responderu:
 
 \paragraph*{\texttt{openssl.cnf} -- část 1 (\texttt{[ ca ]}, \texttt{[ CA\_default ]}):}
-\begin{Verbatim}
+\begin{minted}{ini}
 [ ca ]
 default_ca = CA_default
 [ CA_default ]
@@ -263,10 +263,10 @@ policy            = policy_loose
 private_key       = $dir/ca.key
 certificate       = $dir/ca.crt
 copy_extensions   = copy
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{\texttt{openssl.cnf} -- část 2 (profily a rozšíření X.509):}
-\begin{Verbatim}
+\begin{minted}{ini}
 [ policy_loose ]
 countryName      = optional
 organizationName = optional
@@ -287,14 +287,14 @@ extendedKeyUsage       = clientAuth, emailProtection
 authorityInfoAccess    = OCSP;URI:https://ca.jdu-spat.cz/ocsp
 [ crl_ext ]
 authorityKeyIdentifier = keyid:always
-\end{Verbatim}
+\end{minted}
 
 \subsection{Inicializace CA a normalizace identity (\texttt{ca\_manager.py})}
 
 Aby nedocházelo k poškození znakové sady v HTTP hlavičkách Nginxu (\texttt{\$ssl\_client\_s\_dn}) při předávání českých jmen do VPN portálu, převádí \texttt{ca\_manager.py} vstupní jméno pomocí Unicode normalizace \texttt{NFKD} na čistý ASCII řetězec pro \texttt{CN} i pro e-mailovou adresu:
 
 \paragraph*{\texttt{caserver/ca\_manager.py} -- normalizace diakritiky a inicializace kořenové CA:}
-\begin{Verbatim}
+\begin{minted}{python}
 def slugify_to_ascii(s: str) -> str:
     """Odstraní diakritiku a převede na bezpečný ascii řetězec pro email/soubory."""
     normalized = unicodedata.normalize("NFKD", s.strip())
@@ -328,14 +328,14 @@ class CAManager:
             ])
         if not self.crl_pem_path.exists():
             self.generate_crl()
-\end{Verbatim}
+\end{minted}
 
 \subsection{Vystavení klientského certifikátu, export PKCS\#12 a revokace}
 
 Metoda \texttt{create\_certificate()} vygeneruje klíč \texttt{rsa:2048} a žádost CSR se \texttt{subjectAltName=email:...}, podepíše certifikát profilem \texttt{usr\_cert}, uloží sloučený PEM balíček a vytvoří archiv \texttt{.p12} (s prázdným heslem pro snadný import do Firefoxu). Metoda \texttt{revoke\_certificate()} certifikát zneplatní v databázi \texttt{index.txt} a ihned přegeneruje \texttt{crl.pem}:
 
 \paragraph*{\texttt{caserver/ca\_manager.py} -- \texttt{create\_certificate()}, \texttt{generate\_pkcs12()}, \texttt{revoke\_certificate()}:}
-\begin{Verbatim}
+\begin{minted}{python}
 # 1. Vygenerování klientského klíče a CSR se SAN v create_certificate()
 subject = f"/C={settings.ca_country}/O={settings.ca_org}/CN={common_name}/emailAddress={email}"
 self._run_cmd([
@@ -372,14 +372,14 @@ def revoke_certificate(self, serial: str, reason: str = "unspecified") -> Dict[s
     ])
     self.generate_crl()  # volá: openssl ca -config ... -batch -gencrl -out crl.pem
     # Následně aktualizuje metadata.json (status="REVOKED", revoked_at, revocation_reason)
-\end{Verbatim}
+\end{minted}
 
 \subsection{Interní OCSP Responder (RFC 6960) a REST API (\texttt{caserver/main.py})}
 
 CA server zpřístupňuje jak statické distribuční body (\texttt{/ca.crt}, \texttt{/crl.pem}), tak živý \textbf{OCSP responder} (\texttt{POST /ocsp} i \texttt{GET /ocsp/\{b64\_request\}}), který ověřuje stav certifikátů přímo proti databázi \texttt{index.txt}:
 
 \paragraph*{\texttt{caserver/ca\_manager.py} \& \texttt{caserver/main.py} -- zpracování binárního OCSP požadavku:}
-\begin{Verbatim}
+\begin{minted}{python}
 # ca_manager.py: podepsání OCSP odpovědi klíčem kořenové CA
 cmd = [
     "openssl", "ocsp", "-index", str(self.index_path),
@@ -394,7 +394,7 @@ async def ocsp_responder_post(request: Request):
     req_bytes = await request.body()
     resp_bytes = ca_mgr.process_ocsp_request(req_bytes)
     return Response(content=resp_bytes, media_type="application/ocsp-response")
-\end{Verbatim}
+\end{minted}
 
 \begin{table}[htbp]
 \centering
@@ -421,7 +421,7 @@ Metoda & Endpoint & Popis funkce & Autentizace \\
 Po revokaci certifikátu (z webového dashboardu i přes REST API) volá CA server asynchronní funkci \texttt{notify\_vpn\_server(serial)}, která odešle JSON notifikaci s hlavičkou \texttt{X-Webhook-Secret} na VPN portál. Pokud je VPN portál dočasně nedostupný, lokální revokace i CRL proběhnou úspěšně a výsledek doručení se vrátí v odpovědi:
 
 \paragraph*{\texttt{caserver/main.py} -- \texttt{notify\_vpn\_server()} a endpoint \texttt{/api/certificates/\{serial\}/revoke}:}
-\begin{Verbatim}
+\begin{minted}{python}
 async def notify_vpn_server(serial: str) -> Dict[str, Any]:
     payload = {
         "serial_number": serial, "serial": serial,
@@ -441,10 +441,10 @@ async def api_revoke_certificate(serial: str, req: Optional[RevokeCertRequest] =
     revocation_meta = ca_mgr.revoke_certificate(serial, reason=req.reason if req else "unspecified")
     webhook_res = await notify_vpn_server(serial)
     return {"success": True, "revocation": revocation_meta, "webhook": webhook_res, "crl_url": "/crl.pem"}
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{Ukázka obsluhy CA serveru přes \texttt{curl} a spuštění integračních testů:}
-\begin{Verbatim}
+\begin{minted}{bash}
 # 1. Vydání certifikátu (vytvoří CN="Jiri Novak" a email="jiri.novak@jdu-spat.cz")
 curl -X POST https://ca.jdu-spat.cz/api/certificates -H "Authorization: Bearer admin123" \
   -H "Content-Type: application/json" -d '{"first_name":"Jiří","last_name":"Novák","days":365}'
@@ -457,7 +457,7 @@ curl -X POST https://ca.jdu-spat.cz/api/certificates/1000/revoke -H "Authorizati
 # 3. Spuštění serveru a automatizované testovací sady (test_caserver.py)
 uv sync && uv run python test_caserver.py
 uv run uvicorn main:app --host 127.0.0.1 --port 7000
-\end{Verbatim}
+\end{minted}
 
 \newpage
 
@@ -470,7 +470,7 @@ VPN portál v adresáři \texttt{wgserver/} spojuje webové rozhraní pro samoob
 Aplikace běží pod neprivilegovaným uživatelem a má v \texttt{/etc/sudoers.d/wireguard-portal} povolen bez hesla výhradně příkaz \texttt{/usr/bin/wg} (\textit{princip nejmenších oprávnění}). Rozhraní \texttt{wg0} je na serveru inicializováno v režimu L3 směrovací brány:
 
 \paragraph*{Soubor \texttt{wgserver/.env}:}
-\begin{Verbatim}
+\begin{minted}{bash}
 # --- DATABÁZE A SÍŤOVÝ ROZSAH ---
 DB_PATH="db.json"
 IP_NETWORK_PREFIX="10.99.0."
@@ -484,10 +484,10 @@ WG_ALLOWED_IPS="0.0.0.0/0, ::/0"
 # --- SDÍLENÁ BEZPEČNOSTNÍ TAJEMSTVÍ ---
 PROXY_SECRET="ZDE_ZADAN_SILNY_PROXY_SECRET"
 VPN_WEBHOOK_SECRET="ZDE_ZADAN_SILNY_WEBHOOK_SECRET"
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{Soubory \texttt{/etc/wireguard/wg0.conf} a \texttt{/etc/sudoers.d/wireguard-portal}:}
-\begin{Verbatim}
+\begin{minted}{ini}
 [Interface]
 Address = 10.99.0.1/24
 ListenPort = 51820
@@ -499,14 +499,14 @@ PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; \
 
 # /etc/sudoers.d/wireguard-portal
 www-wg ALL=(root) NOPASSWD: /usr/bin/wg
-\end{Verbatim}
+\end{minted}
 
 \subsection{Konfigurace reverzní proxy Nginx (\texttt{nginx\_custom\_configuration.txt})}
 
 Nginx funguje jako bezpečnostní brána před FastAPI aplikací (\texttt{10.10.0.55:8000}). Vynucuje obousměrné TLS (\texttt{ssl\_verify\_client on}), kontroluje stav klientského certifikátu pomocí \texttt{ssl\_ocsp on} (případně lze doplnit lokální \texttt{ssl\_crl}) a předává ověřená metadata certifikátu spolu s hlavičkou \texttt{x-proxy-secret}:
 
 \paragraph*{\texttt{nginx\_custom\_configuration.txt} -- konfigurace mTLS, OCSP a hlaviček pro backend:}
-\begin{Verbatim}
+\begin{minted}{nginx}
 ssl_stapling on;
 ssl_stapling_verify on;
 resolver 10.10.0.50 valid=10s;
@@ -539,7 +539,7 @@ location / {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
 }
-\end{Verbatim}
+\end{minted}
 
 \textbf{Ochrana před obcházením reverzní proxy:} FastAPI backend naslouchá pouze na interní adrese/portu (\texttt{10.10.0.55:8000}) a navíc při každém požadavku porovnává hlavičku \texttt{x-proxy-secret} s proměnnou prostředí \texttt{PROXY\_SECRET}. Přímé požadavky bez průchodu přes Nginx jsou okamžitě odmítnuty se stavovým kódem \texttt{403 Forbidden}.
 
@@ -548,7 +548,7 @@ location / {
 Funkce \texttt{get\_authenticated\_user\_from\_request()} ověří tajemství proxy a stav ověření certifikátu (\texttt{SUCCESS}), následně z Distinguished Name (\texttt{x-client-cert-cn}) vyparsuje e-mailovou adresu uživatele. Při startu aplikace životní cyklus \texttt{lifespan} spustí \texttt{sync\_db\_peers\_to\_wireguard()}, čímž vyčistí staré záznamy v jaderném rozhraní \texttt{wg0} a zavede pouze platné peery uložené v \texttt{db.json}:
 
 \paragraph*{\texttt{wgserver/main.py} -- mTLS autentizace a startovní synchronizace jádra:}
-\begin{Verbatim}
+\begin{minted}{python}
 def get_authenticated_user_from_request(request: Request) -> dict:
     h = request.headers
     x_verified, x_cn = h.get("x-client-cert-verified"), h.get("x-client-cert-cn")
@@ -576,14 +576,14 @@ def sync_db_peers_to_wireguard():
         if peer.get("wgPublicKey") and peer.get("ip"):
             run_cmd(["sudo", "wg", "set", WG_INTERFACE, "peer", peer["wgPublicKey"],
                      "allowed-ips", f"{peer['ip']}/32"])
-\end{Verbatim}
+\end{minted}
 
 \subsection{Dynamické generování peerů, \texttt{FileLock} a klientský profil}
 
 Endpoint \texttt{/addpeer} pracuje pod exkluzivním souborovým zámkem \texttt{FileLock(LOCK\_PATH)}, aby při souběžných požadavcích nedošlo ke kolizi IP adres. Vygeneruje pár klíčů (\texttt{wg genkey}/\texttt{wg pubkey}), aktivuje peer za chodu, atomicky uloží \texttt{db.json} a vrátí profil WireGuardu:
 
 \paragraph*{\texttt{wgserver/main.py} -- endpoint \texttt{/addpeer} a atomický zápis do \texttt{db.json}:}
-\begin{Verbatim}
+\begin{minted}{python}
 def save_db_atomically(data: dict):
     temp_path = f"{DB_PATH}.tmp"
     with open(temp_path, "w", encoding="utf-8") as f: json.dump(data, f, indent=2)
@@ -608,10 +608,10 @@ def add_peer(request: Request, ownerPublicKey: Optional[str] = "default_key"):
         })
         save_db_atomically(db)
         return {"success": True, "peerIp": peer_ip, "encryptedConfig": client_config}
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{Ukázka vygenerovaného klientského profilu \texttt{wg-client.conf}:}
-\begin{Verbatim}
+\begin{minted}{ini}
 [Interface]
 PrivateKey = <KLIENT_PRIVATNI_KLIC>
 DNS = 1.1.1.1, 8.8.8.8
@@ -622,7 +622,7 @@ PublicKey = <VEREJNY_KLIC_SERVERU>
 Endpoint = vpn.jdu-spat.cz:51820
 AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25
-\end{Verbatim}
+\end{minted}
 
 \subsection{Přehled endpointů VPN Portálu a správa uživatelských peerů}
 
@@ -645,7 +645,7 @@ Metoda & Endpoint & Popis funkce & Autentizace \\
 \end{table}
 
 \paragraph*{\texttt{wgserver/main.py} -- výpis a bezpečné mazání peeru uživatelem:}
-\begin{Verbatim}
+\begin{minted}{python}
 @app.get("/deletepeer")
 def delete_peer(request: Request, wgPublicKey: str):
     user = get_authenticated_user_from_request(request)
@@ -660,14 +660,14 @@ def delete_peer(request: Request, wgPublicKey: str):
         db["peers"] = [p for p in db["peers"] if p.get("wgPublicKey") != wgPublicKey]
         save_db_atomically(db)
         return {"success": True, "message": f"Peer {wgPublicKey} byl úspěšně smazán."}
-\end{Verbatim}
+\end{minted}
 
 \subsection{Zpracování revokačního webhooku (\texttt{/api/revoke-webhook}) a struktura \texttt{db.json}}
 
 Různé implementace reverzních proxy a OpenSSL mohou sériové číslo certifikátu předávat v odlišných formátech (např. \texttt{0x1016}, \texttt{10:16} nebo \texttt{001016}). Funkce \texttt{normalize\_serial()} převádí sériové číslo na jednotný kanonický tvar bez prefixů, dvojteček a úvodních nul. Endpoint \texttt{/api/revoke-webhook} tak spolehlivě dohledá a odstraní všechny peery spojené s revokovaným certifikátem:
 
 \paragraph*{\texttt{wgserver/main.py} -- normalizace sériového čísla a endpoint \texttt{/api/revoke-webhook}:}
-\begin{Verbatim}
+\begin{minted}{python}
 def normalize_serial(serial: Optional[str]) -> str:
     if not serial: return ""
     s = str(serial).strip().lower()
@@ -695,10 +695,10 @@ async def revoke_webhook(payload: RevokeWebhookPayload, request: Request):
             save_db_atomically(db)
     return {"success": True, "normalized_serial": target_serial,
             "removed_peers_count": len(deleted_pubkeys), "removed_peers": deleted_pubkeys}
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{Ukázka záznamu v databázi \texttt{wgserver/db.json}:}
-\begin{Verbatim}
+\begin{minted}{json}
 {
   "peers": [
     {
@@ -712,10 +712,10 @@ async def revoke_webhook(payload: RevokeWebhookPayload, request: Request):
     }
   ]
 }
-\end{Verbatim}
+\end{minted}
 
 \paragraph*{Payload a odpověď webhooku:}
-\begin{Verbatim}
+\begin{minted}{javascript}
 // Request z CA (POST /api/revoke-webhook)
 {
   "serial_number": "1016",
@@ -731,7 +731,9 @@ async def revoke_webhook(payload: RevokeWebhookPayload, request: Request):
   "removed_peers_count": 1,
   "removed_peers": ["xT+9vL4...kQ=="]
 }
-\end{Verbatim}
+\end{minted}
+
+\newpage
 
 \section{Přínos řešení pro společnost \texttt{jdu-spat.cz}}
 
